@@ -138,39 +138,116 @@
   /** 言葉 w を、手の字の数 cnt と オールマイティ wild 枚で作れるか。作れるなら使うオールマイティの数 */
   function needWild(w, cnt) { const need = countOf(Array.from(w)); let wild = 0; for (const [c, n] of need) { const have = cnt.get(c) || 0; if (have < n) wild += n - have; } return wild; }
   /**
-   * 手の字（8枚、'*' あり）を形の言葉に分ける方法を列挙する（成立する言葉だけ: 辞書・「お」・家族）
-   * 戻り値 [[言葉…]]（多すぎるときは limit で打ち切り）
+   * 辞書から「長さ L、字 real（並べ替え済み）を全部含み、ほかに w 字ある言葉」を辞書の順で引く。
+   * w=0 は字の並びの索引、w=1・2 は「字を w 個抜いた並び」の索引（初めて使うときに作る）、w≥3 は一番少ない字の索引で絞る
    */
-  function splits(dict, family, hand, lens, limit) {
-    limit = limit || 400;
-    const out = [];
-    const wildN = hand.filter((c) => c === WILD).length;
-    const cnt0 = countOf(hand.filter((c) => c !== WILD));
-    const famBy = Array.from({ length: 9 }, () => []);
-    for (const f of family || []) { const L = Array.from(f).length; if (L <= 8 && Array.from(f).every((c) => LETTERS.includes(c))) famBy[L].push(f); }
-    const order = lens.map((L, i) => [L, i]).sort((a, b) => b[0] - a[0]);
-    const pick = new Array(lens.length);
-    // 先に、手全体から作れる言葉だけに絞る（探索を速くする）
-    const pre = {};
-    for (const L of new Set(lens)) pre[L] = dict.byLen[L].concat(famBy[L]).filter((w) => needWild(w, cnt0) <= wildN);
-    const rec = (i, cnt, wild, minIdx) => {
-      if (out.length >= limit) return;
-      if (i === order.length) { out.push(pick.slice()); return; }
-      const [L, slot] = order[i];
-      const cands = pre[L];
-      const prevSame = i > 0 && order[i - 1][0] === L;
-      for (let j = prevSame ? minIdx : 0; j < cands.length; j++) {
-        const w = cands[j];
-        const nw = needWild(w, cnt);
-        if (nw > wild) continue;
-        const c2 = new Map(cnt);
-        for (const ch of Array.from(w)) { const h = c2.get(ch) || 0; if (h > 0) c2.set(ch, h - 1); }
-        pick[slot] = w;
-        rec(i + 1, c2, wild - nw, j);
-        if (out.length >= limit) return;
+  function candDict(dict, L, real, w) {
+    if (w === 0) return dict.byKey.get(real) || [];
+    if (w <= 2) {
+      if (!dict._sub) dict._sub = [];
+      if (!dict._sub[w]) {
+        const m = new Map();
+        dict.byLen.forEach((ws, len) => {
+          if (len < w) return;
+          for (const x of ws) {
+            const a = Array.from(x).sort();
+            const keys = new Set();
+            for (let i = 0; i < a.length; i++) {
+              if (w === 1) keys.add(len + '|' + a.slice(0, i).concat(a.slice(i + 1)).join(''));
+              else for (let j = i + 1; j < a.length; j++) keys.add(len + '|' + a.filter((_, q) => q !== i && q !== j).join(''));
+            }
+            for (const k of keys) { if (!m.has(k)) m.set(k, []); m.get(k).push(x); }
+          }
+        });
+        dict._sub[w] = m;
       }
+      return dict._sub[w].get(L + '|' + real) || [];
+    }
+    if (!dict._byLetter) {
+      dict._byLetter = dict.byLen.map((ws) => { const m = new Map(); for (const x of ws) for (const ch of new Set(Array.from(x))) { if (!m.has(ch)) m.set(ch, []); m.get(ch).push(x); } return m; });
+    }
+    let base = dict.byLen[L];
+    for (const ch of new Set(Array.from(real))) { const l = dict._byLetter[L].get(ch) || []; if (l.length < base.length) base = l; }
+    const cnt = countOf(Array.from(real));
+    return base.filter((x) => needWild(x, cnt) === w);
+  }
+  /**
+   * 手の字（8枚、'*' あり）を形の言葉に分ける方法を列挙する（成立する言葉だけ: 辞書・「お」・家族）
+   * 戻り値 [[言葉…]]（多すぎるときは limit で打ち切り。1つの牌の分け方あたり perPart まで）
+   * 探し方: 8枚を形の大きさの組に分け（同じ字の並びになる分け方は1回だけ）、組ごとに
+   * 「組の字を全部含み、残りをオールマイティで埋められる言葉」を引く。候補が空の組があれば即打ち切るので、
+   * あがれない手でも時間が爆発しない。手の並び順によらず結果は同じ（先に字を並べ替える）。
+   */
+  function splits(dict, family, hand, lens, limit, perPart) {
+    limit = limit || 400; perPart = perPart || 60;
+    const out = [];
+    const tiles = hand.slice().sort();
+    if (lens.reduce((a, b) => a + b, 0) !== tiles.length) return out;
+    const famKey = (family || []).join(',');
+    if (!dict._cand || dict._cand.size > 50000) dict._cand = new Map();
+    const memo = dict._cand;
+    const cand = (L, real, w) => {
+      const key = famKey + '|' + L + '|' + real + '|' + w;
+      let c = memo.get(key);
+      if (!c) {
+        const cnt = countOf(Array.from(real));
+        const fam = (family || []).filter((f) => Array.from(f).length === L && Array.from(f).every((ch) => LETTERS.includes(ch)) && !dict.words.has(f));
+        c = candDict(dict, L, real, w).concat(fam.filter((x) => needWild(x, cnt) === w));
+        memo.set(key, c);
+      }
+      return c;
     };
-    rec(0, cnt0, wildN, 0);
+    const order = lens.map((L, i) => [L, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+    const seen = new Set();
+    const groups = new Array(order.length);
+    const emit = () => {
+      // 組ごとの字（並べ替え済み）。同じ大きさの組は順不同なので、鍵では並べ替える
+      const gs = groups.map((g) => g.map((i) => tiles[i]).join(''));
+      const key = order.map((o, i) => o[0] + ':' + gs[i]).sort().join('/');
+      if (seen.has(key)) return;
+      seen.add(key);
+      const lists = gs.map((g, i) => { const real = g.replace(/\*/g, ''); return cand(order[i][0], real, g.length - real.length); });
+      if (lists.some((l) => l.length === 0)) return;
+      const pick = new Array(lens.length);
+      let n = 0;
+      const rec = (i, minJ) => {
+        if (n >= perPart || out.length >= limit) return;
+        if (i === order.length) { out.push(pick.slice()); n++; return; }
+        const sameAsPrev = i > 0 && order[i - 1][0] === order[i][0] && gs[i - 1] === gs[i];
+        for (let j = sameAsPrev ? minJ : 0; j < lists[i].length; j++) {
+          pick[order[i][1]] = lists[i][j];
+          rec(i + 1, j);
+          if (n >= perPart || out.length >= limit) return;
+        }
+      };
+      rec(0, 0);
+    };
+    const used = new Array(tiles.length).fill(false);
+    const part = (gi) => {
+      if (out.length >= limit) return;
+      if (gi === order.length) { emit(); return; }
+      const L = order[gi][0];
+      const rest = []; for (let i = 0; i < tiles.length; i++) if (!used[i]) rest.push(i);
+      // 同じ大きさの組が続くときは、組の最初の牌の番号を増える順にして重複を避ける
+      const minFirst = gi > 0 && order[gi - 1][0] === L ? groups[gi - 1][0] : -1;
+      const pickG = [];
+      const choose = (start) => {
+        if (pickG.length === L) {
+          groups[gi] = pickG.slice();
+          for (const i of pickG) used[i] = true;
+          part(gi + 1);
+          for (const i of pickG) used[i] = false;
+          return;
+        }
+        for (let s = start; s < rest.length; s++) {
+          if (pickG.length === 0 && rest[s] <= minFirst) continue;
+          pickG.push(rest[s]); choose(s + 1); pickG.pop();
+          if (out.length >= limit) return;
+        }
+      };
+      choose(0);
+    };
+    part(0);
     return out;
   }
   /** おまかせ: 自動判定の役だけで一番点の高い分け方。{shape, words, auto, total} か null */
@@ -201,7 +278,7 @@
     const realWild = base.get(WILD) || 0;
     const found = new Set();
     for (const sh of SHAPES) {
-      for (const ws of splits(dict, family, hand7.concat([WILD]), sh.lens, 4000)) {
+      for (const ws of splits(dict, family, hand7.concat([WILD]), sh.lens, 20000, 20000)) {
         // 仮の1枚（と本物のオールマイティ）が埋めた字
         const need = countOf(ws.join(''));
         const fill = [];
@@ -209,7 +286,9 @@
         if (fill.length !== realWild + 1) continue;
         if (!score(sh, autoYaku(ws, Object.assign({ family }, ctx)), false, 0, 0).ok) continue;
         if (realWild === 0) found.add(fill[0]); else for (const c of fill) found.add(c);
+        if (found.size === LETTERS.length) break;
       }
+      if (found.size === LETTERS.length) break; // 全部の字で待てるなら打ち切る
     }
     const out = LETTERS.filter((c) => found.has(c));
     if (waitCache.size > 2000) waitCache.clear();

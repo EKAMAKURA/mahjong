@@ -99,3 +99,20 @@ test('おまかせ（一番高い分け方）・あがれる判定・オール�
   for (const c of w.slice(0, 5)) assert.ok(J.canWin(dict, [], A('くさいおとうさ').concat([c]), {}), c + ' で本当にあがれる');
   assert.ok(J.hints(dict, A('くさいおとうさん'), 5).length > 0);
 });
+
+test('探索の速さと決定性: オールマイティ4枚・あがれない手でも速い・並び順によらない', () => {
+  for (const s of ['****きたこち', '****しりとり', '***ぬぬぬねね', '**いうしくつか']) {
+    const t0 = Date.now();
+    const b1 = J.best(dict, [], A(s), {});
+    const b2 = J.best(dict, [], A(s).reverse(), {});
+    J.waits(dict, [], A(s).slice(0, 7), {});
+    assert.ok(Date.now() - t0 < 3000, s + ' が3秒以内');
+    assert.deepEqual(b1, b2, s + ' 並び順で結果が変わらない');
+  }
+  assert.equal(J.best(dict, [], A('***ぬぬぬねね'), {}), null, 'あがれない手は null');
+  // 総当たり（46字を1つずつ足す）と waits が一致
+  for (const s of ['くさいおとうさ', 'りんこあらつこ', 'しんふんしかい']) {
+    const bw = J.LETTERS.filter((c) => J.canWin(dict, [], A(s).concat([c]), {}));
+    assert.deepEqual(J.waits(dict, [], A(s), {}), bw, s);
+  }
+});
