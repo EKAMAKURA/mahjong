@@ -178,8 +178,9 @@
    * 「組の字を全部含み、残りをオールマイティで埋められる言葉」を引く。候補が空の組があれば即打ち切るので、
    * あがれない手でも時間が爆発しない。手の並び順によらず結果は同じ（先に字を並べ替える）。
    */
-  function splits(dict, family, hand, lens, limit, perPart) {
-    limit = limit || 400; perPart = perPart || 60;
+  function splits(dict, family, hand, lens, limit, perPart, accept, rawCap, rawTotal) {
+    limit = limit || 400; perPart = perPart || 60; rawCap = rawCap || 4000; rawTotal = rawTotal || Infinity;
+    let rawAll = 0; // 全部の組分けで調べた数（rawTotal まで）
     const out = [];
     const tiles = hand.slice().sort();
     if (lens.reduce((a, b) => a + b, 0) !== tiles.length) return out;
@@ -209,22 +210,23 @@
       const lists = gs.map((g, i) => { const real = g.replace(/\*/g, ''); return cand(order[i][0], real, g.length - real.length); });
       if (lists.some((l) => l.length === 0)) return;
       const pick = new Array(lens.length);
-      let n = 0;
+      let n = 0, raw = 0;
+      // accept があれば、条件に合う分け方だけを数える（回数の上限は合うものの数。調べる数は rawCap まで）
       const rec = (i, minJ) => {
-        if (n >= perPart || out.length >= limit) return;
-        if (i === order.length) { out.push(pick.slice()); n++; return; }
+        if (n >= perPart || out.length >= limit || raw >= rawCap || rawAll >= rawTotal) return;
+        if (i === order.length) { raw++; rawAll++; const ws = pick.slice(); if (accept && !accept(ws)) return; out.push(ws); n++; return; }
         const sameAsPrev = i > 0 && order[i - 1][0] === order[i][0] && gs[i - 1] === gs[i];
         for (let j = sameAsPrev ? minJ : 0; j < lists[i].length; j++) {
           pick[order[i][1]] = lists[i][j];
           rec(i + 1, j);
-          if (n >= perPart || out.length >= limit) return;
+          if (n >= perPart || out.length >= limit || raw >= rawCap || rawAll >= rawTotal) return;
         }
       };
       rec(0, 0);
     };
     const used = new Array(tiles.length).fill(false);
     const part = (gi) => {
-      if (out.length >= limit) return;
+      if (out.length >= limit || rawAll >= rawTotal) return;
       if (gi === order.length) { emit(); return; }
       const L = order[gi][0];
       const rest = []; for (let i = 0; i < tiles.length; i++) if (!used[i]) rest.push(i);
@@ -255,7 +257,9 @@
     let top = null;
     for (const sh of SHAPES.slice().sort((a, b) => b.pts - a.pts)) {
       if (top && sh.pts + 40 < top.total) continue;
-      for (const ws of splits(dict, family, hand, sh.lens, 300)) {
+      // 役縛りの形は、役のつく分け方だけを数える（300通りの打ち切りで役のつく分け方を取りこぼさない）
+      const accept = sh.bind ? (ws) => score(sh, autoYaku(ws, Object.assign({ family }, ctx)), false, 0, 0).ok : null;
+      for (const ws of splits(dict, family, hand, sh.lens, 300, 60, accept, 200, 3000)) {
         const auto = autoYaku(ws, Object.assign({ family }, ctx));
         const sc = score(sh, auto, ctx && ctx.riichi, 0, 0);
         if (!sc.ok) continue;
@@ -267,30 +271,33 @@
   /** あがれるか（自動判定の言葉だけで） */
   const canWin = (dict, family, hand, ctx) => !!best(dict, family, hand, ctx);
   /**
-   * テンパイ: 7枚に何か1枚足せばあがれるか。あがれる字の一覧（オールマイティは数えない）。
-   * 7枚＋仮のオールマイティ1枚で一度だけ探索し、仮の1枚が埋めた字を集める（46字を1つずつ試すより速い）
+   * テンパイ: 7枚に何か1枚足せばあがれる字の一覧（オールマイティは数えない。LETTERS の順）。
+   * 7枚＋仮のオールマイティ1枚の探索で候補の字を集め、候補を1つずつ best（あがれる＝おまかせがある）で確かめる。
+   * そのため「待ちの字を引けば必ず best であがれる」（仕様 §9.1 と §9.3 が一致）。max 個確かめたら打ち切る（リーチの検査は 1）
    */
   const waitCache = new Map();
-  function waits(dict, family, hand7, ctx) {
-    const key = hand7.slice().sort().join('') + '|' + (family || []).join(',') + '|' + JSON.stringify(ctx || {});
+  function waits(dict, family, hand7, ctx, max) {
+    max = max || LETTERS.length;
+    const key = hand7.slice().sort().join('') + '|' + (family || []).join(',') + '|' + JSON.stringify(ctx || {}) + '|' + max;
     if (waitCache.has(key)) return waitCache.get(key);
     const base = countOf(hand7);
     const realWild = base.get(WILD) || 0;
     const found = new Set();
     for (const sh of SHAPES) {
-      for (const ws of splits(dict, family, hand7.concat([WILD]), sh.lens, 20000, 20000)) {
-        // 仮の1枚（と本物のオールマイティ）が埋めた字
+      for (const ws of splits(dict, family, hand7.concat([WILD]), sh.lens, 3000, 200)) {
         const need = countOf(ws.join(''));
         const fill = [];
         for (const [c, n] of need) { const have = base.get(c) || 0; for (let i = have; i < n; i++) fill.push(c); }
         if (fill.length !== realWild + 1) continue;
-        if (!score(sh, autoYaku(ws, Object.assign({ family }, ctx)), false, 0, 0).ok) continue;
-        if (realWild === 0) found.add(fill[0]); else for (const c of fill) found.add(c);
-        if (found.size === LETTERS.length) break;
+        for (const c of fill) found.add(c);
       }
-      if (found.size === LETTERS.length) break; // 全部の字で待てるなら打ち切る
+      if (found.size === LETTERS.length) break;
     }
-    const out = LETTERS.filter((c) => found.has(c));
+    const out = [];
+    for (const c of LETTERS) {
+      if (out.length >= max) break;
+      if (found.has(c) && best(dict, family, hand7.concat([c]), ctx)) out.push(c);
+    }
     if (waitCache.size > 2000) waitCache.clear();
     waitCache.set(key, out);
     return out;

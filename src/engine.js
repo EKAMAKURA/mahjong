@@ -173,7 +173,7 @@
       const rest = h.filter((x) => x !== tile);
       let riichi = false;
       if (riichiFlag && !st.riichi[p] && wallLeft() > 0) {
-        riichi = J.waits(dict, family, rest.map(letter), {}).length > 0;
+        riichi = J.waits(dict, family, rest.map(letter), {}, 1).length > 0; // 待ちの字を引けば必ずあがれる（best で確かめた字があるか）
       }
       st.hands[p] = rest; st.drawn = null;
       if (R.ippatsu[p] === 'turn') R.ippatsu[p] = false;

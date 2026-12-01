@@ -105,7 +105,7 @@ test('探索の速さと決定性: オールマイティ4枚・あがれない�
     const t0 = Date.now();
     const b1 = J.best(dict, [], A(s), {});
     const b2 = J.best(dict, [], A(s).reverse(), {});
-    J.waits(dict, [], A(s).slice(0, 7), {});
+    J.waits(dict, [], A(s).slice(0, 7), {}, 1); // オールマイティのある手は、テンパイかどうかだけを調べる（画面・リーチの検査と同じ）
     assert.ok(Date.now() - t0 < 3000, s + ' が3秒以内');
     assert.deepEqual(b1, b2, s + ' 並び順で結果が変わらない');
   }
@@ -114,5 +114,20 @@ test('探索の速さと決定性: オールマイティ4枚・あがれない�
   for (const s of ['くさいおとうさ', 'りんこあらつこ', 'しんふんしかい']) {
     const bw = J.LETTERS.filter((c) => J.canWin(dict, [], A(s).concat([c]), {}));
     assert.deepEqual(J.waits(dict, [], A(s), {}), bw, s);
+  }
+});
+
+test('あがれるとテンパイが一致する: 待ちの字を引けば必ずおまかせがある（実装レビュー 中1）', () => {
+  // 3・3・2 の分け方が多く、役のつく分け方（はんと／あゆみ／とあ のしりとり）が後ろにある手
+  assert.ok(J.best(dict, [], A('みああんはゆ*と'), {}), '役のつく分け方を打ち切りで取りこぼさない');
+  for (const s of ['みああんはゆ*', 'くさいおとうさ', 'しんふんしかい']) {
+    const w = J.waits(dict, [], A(s), {});
+    for (const c of w) assert.ok(J.best(dict, [], A(s).concat([c]), {}), s + '+' + c);
+  }
+  // オールマイティ1枚の7枚でテンパイかどうか（max 1）は速い
+  for (const s of ['くさいおと*さ', '*しりとりあそ', '**いうしくつ']) {
+    const t0 = Date.now();
+    assert.equal(J.waits(dict, [], A(s), {}, 1).length, 1, s);
+    assert.ok(Date.now() - t0 < 1500, s + ' が1.5秒以内');
   }
 });
