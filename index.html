@@ -1047,7 +1047,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
     /** 決まった子だけを許す（ほかの子は拒否） */
     const only = (names, extra) => { const o = {}; for (const n of names) o[n] = { '.validate': true }; o.$other = { '.validate': false }; return Object.assign(o, extra || {}); };
     const listOf = (keys, leaf) => { const o = {}; for (const k of keys) o[k] = leaf; o.$other = { '.validate': false }; return o; };
-    const famList = { '.validate': "!newData.child('" + FAMILY_MAX + "').exists()", $i: { '.validate': "$i.matches(/^[0-9]$|^1[0-9]$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 16" } };
+    const famList = { '.validate': "!newData.child('" + FAMILY_MAX + "').exists()", $i: { '.validate': "$i.matches(/^1?[0-9]$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 16" } };
     const num8 = ['0', '1', '2', '3', '4', '5', '6', '7'];
     const decl = Object.assign({ '.validate': "newData.hasChildren(['order','shape'])" }, only([], {
       order: Object.assign({ '.validate': "newData.child('7').exists()" }, listOf(num8, isTile)),
@@ -1102,7 +1102,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
               },
             },
           },
-          stamps: { $k: { $pid: { $n: Object.assign({ '.write': once(kOk + " && $n.matches(/^[0-9]$|^[12][0-9]$/)"), '.validate': "newData.hasChildren(['s','t']) && " + enumOf('s', STAMPS.map((_, i) => i)) + ' && ' + tNow }, only(['s', 't'])) } } },
+          stamps: { $k: { $pid: { $n: Object.assign({ '.write': once(kOk + " && $n.matches(/^[12]?[0-9]$/)"), '.validate': "newData.hasChildren(['s','t']) && " + enumOf('s', STAMPS.map((_, i) => i)) + ' && ' + tNow }, only(['s', 't'])) } } },
           // 殿堂入り！（1人1回）と、殿堂に書いた印。after のあとも current のあいだは書ける
           hallVotes: { $k: { $pid: Object.assign({ '.write': '!data.exists() && ' + cur + ' && ' + kOk, '.validate': "newData.hasChildren(['t']) && " + tNow }, only(['t'])) } },
           hallMade: { $k: Object.assign({ '.write': '!data.exists() && ' + cur + ' && ' + kOk, '.validate': "newData.hasChildren(['t']) && " + tNow }, only(['t'])) },
