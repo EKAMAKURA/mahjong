@@ -1,0 +1,230 @@
+/* ひらがな麻雀: 牌・言葉の成立・あがりの形・役・点（純粋な計算。仕様 docs/01_spec.md §1・§3、原本 README §2・§5〜§8）
+ * 分け方の探索は原本 sim/core.py（形ごとの分け方探索・オールマイティ対応）の考え方を JavaScript で書き直したもの。
+ * ブラウザでは window.MJJ、Node では module.exports。 */
+(function (root) {
+  'use strict';
+  const isNode = typeof module !== 'undefined' && module.exports;
+
+  // ---- 牌（原本 §2。234枚。'*' はオールマイティ） ----
+  const COUNTS = [
+    [7, 'んきたこち'], [6, 'いうしくつかよーとりふゆすはて'], [5, 'ま'],
+    [4, 'させけやあひらほおるえみなそろれにめもへむわのねぬ'], [4, '*'],
+  ];
+  const TILES = []; // 番号 → 字
+  for (const [n, chars] of COUNTS) for (const c of Array.from(chars)) for (let i = 0; i < n; i++) TILES.push(c);
+  const WILD = '*';
+  const LETTERS = Array.from(new Set(TILES.filter((c) => c !== WILD)));
+
+  /** 読み（ひらがな・カタカナ・濁音・小文字）を牌の字に（を は牌が無いので そのまま → 成立しない） */
+  const FOLD = { が: 'か', ぎ: 'き', ぐ: 'く', げ: 'け', ご: 'こ', ざ: 'さ', じ: 'し', ず: 'す', ぜ: 'せ', ぞ: 'そ', だ: 'た', ぢ: 'ち', づ: 'つ', で: 'て', ど: 'と', ば: 'は', び: 'ひ', ぶ: 'ふ', べ: 'へ', ぼ: 'ほ', ぱ: 'は', ぴ: 'ひ', ぷ: 'ふ', ぺ: 'へ', ぽ: 'ほ', ぁ: 'あ', ぃ: 'い', ぅ: 'う', ぇ: 'え', ぉ: 'お', っ: 'つ', ゃ: 'や', ゅ: 'ゆ', ょ: 'よ', ゎ: 'わ', ゔ: 'う' };
+  function toTiles(s) {
+    let out = '';
+    for (const ch of String(s)) {
+      let c = ch.codePointAt(0);
+      if (c >= 0x30a1 && c <= 0x30f6) c -= 0x60; // カタカナ→ひらがな
+      const h = String.fromCodePoint(c);
+      out += FOLD[h] || (h === 'ｰ' || h === '－' || h === '〜' ? 'ー' : h);
+    }
+    return out;
+  }
+
+  // ---- 辞書 ----
+  /** D = data/words.json。{ words: Set(tiles), nouns: Set(2文字以上の名詞), byKey: Map(並べた字→[言葉]), byLen: [[言葉]] } */
+  function buildDict(D) {
+    const words = new Set(), nouns = new Set(), byKey = new Map(), byLen = Array.from({ length: 9 }, () => []);
+    for (const w of D.words) {
+      const t = w.tiles;
+      if (!t || words.has(t)) continue;
+      words.add(t);
+      if (/noun/.test(w.pos) && Array.from(t).length >= 2) nouns.add(t);
+    }
+    // 「お」のルールの言葉も探索に入れる（辞書になくても成立）
+    const all = new Set(words);
+    for (const n of nouns) if (Array.from(n).length <= 7) all.add('お' + n);
+    for (const t of all) {
+      const L = Array.from(t).length; if (L > 8) continue;
+      const k = Array.from(t).sort().join('');
+      if (!byKey.has(k)) byKey.set(k, []);
+      byKey.get(k).push(t);
+      byLen[L].push(t);
+    }
+    return { words, nouns, byKey, byLen };
+  }
+  /** 言葉の成立: 'dict'（辞書）・'o'（「お」＋名詞）・'family'（家族の名前）・'vote'（投票） */
+  function wordStatus(dict, family, w) {
+    if (dict.words.has(w)) return 'dict';
+    if ((family || []).includes(w)) return 'family';
+    if (w.startsWith('お') && dict.nouns.has(w.slice(1))) return 'o';
+    return 'vote';
+  }
+
+  // ---- 形（原本 §6） ----
+  const SHAPES = [
+    { key: '332', lens: [3, 3, 2], pts: 1, bind: true }, { key: '44', lens: [4, 4], pts: 2, bind: false }, { key: '53', lens: [5, 3], pts: 3, bind: false },
+    { key: '2222', lens: [2, 2, 2, 2], pts: 4, bind: true }, { key: '62', lens: [6, 2], pts: 6, bind: false }, { key: '71', lens: [7, 1], pts: 15, bind: false }, { key: '8', lens: [8], pts: 30, bind: false },
+  ];
+  /** 区切り（言葉の文字数の並び）から形。順番は問わない（3・2・3 も 3・3・2） */
+  function shapeOf(lens) {
+    const k = lens.slice().sort((a, b) => b - a).join('');
+    return SHAPES.find((s) => s.lens.slice().sort((a, b) => b - a).join('') === k) || null;
+  }
+
+  // ---- 役（原本 §7） ----
+  const YAKU = {
+    shimo: { name: '下ネタ', pts: 1, vote: true, bind: true }, hitokoto: { name: 'ひとこと', pts: 1, vote: true, bind: true },
+    kazoku: { name: '家族役', pts: 1, vote: false, bind: false }, ikinari: { name: 'いきなり', pts: 1, vote: false, bind: false },
+    ippatsu: { name: '一発', pts: 1, vote: false, bind: false }, shiritori: { name: 'しりとり', pts: 3, vote: false, bind: true },
+    isshoku: { name: '一色', pts: 3, vote: true, bind: true }, atama: { name: '頭そろえ', pts: 5, vote: false, bind: true },
+    futago: { name: 'ふたご', pts: 6, vote: false, bind: true }, sakasama: { name: 'さかさま', pts: 10, vote: false, bind: true },
+    inbumi: { name: '韻踏み', pts: 10, vote: false, bind: true }, wakka: { name: 'わっか', pts: 10, vote: false, bind: true },
+    shimoAll: { name: '下ネタ一色', pts: 30, vote: true, bind: true, yakuman: true }, kazokuAll: { name: '家族一色', pts: 30, vote: false, bind: true, yakuman: true },
+  };
+  const YAKUMAN = 30, CAP = 30;
+  function perms(a) { if (a.length <= 1) return [a.slice()]; const out = []; a.forEach((x, i) => { for (const p of perms(a.slice(0, i).concat(a.slice(i + 1)))) out.push([x].concat(p)); }); return out; }
+  const last = (w) => Array.from(w).slice(-1)[0], first = (w) => Array.from(w)[0];
+  function chain(ws, ring) { for (const p of perms(ws)) { let ok = true; for (let i = 0; i < p.length - (ring ? 0 : 1); i++) if (last(p[i]) !== first(p[(i + 1) % p.length])) { ok = false; break; } if (ok) return true; } return false; }
+  /** 自動判定の役（牌の字で）。ws: 言葉（牌の字）、ctx: {family, ikinari, ippatsu} */
+  function autoYaku(ws, ctx) {
+    ctx = ctx || {};
+    const out = [];
+    const fam = ctx.family || [];
+    const multi = ws.length >= 2;
+    if (ws.length && ws.every((w) => fam.includes(w))) out.push('kazokuAll');
+    else if (ws.some((w) => fam.includes(w))) out.push('kazoku');
+    if (ctx.ikinari) out.push('ikinari');
+    if (ctx.ippatsu) out.push('ippatsu');
+    if (multi && chain(ws, true)) out.push('wakka', 'shiritori'); // わっかが成立したら しりとりも
+    else if (multi && chain(ws, false)) out.push('shiritori');
+    if (multi && new Set(ws.map(first)).size === 1) out.push('atama');
+    for (let i = 0; i < ws.length; i++) for (let j = i + 1; j < ws.length; j++) if (ws[i] === ws[j] && Array.from(ws[i]).length >= 3 && !out.includes('futago')) out.push('futago');
+    if (ws.some((w) => Array.from(w).length >= 4 && Array.from(w).reverse().join('') === w)) out.push('sakasama');
+    if (multi) {
+      let ok = true;
+      for (let i = 0; i < ws.length && ok; i++) for (let j = i + 1; j < ws.length; j++) {
+        const a = Array.from(ws[i]), b = Array.from(ws[j]), k = Math.min(2, a.length, b.length);
+        if (a.slice(-k).join('') !== b.slice(-k).join('')) { ok = false; break; }
+      }
+      if (ok) out.push('inbumi');
+    }
+    return out;
+  }
+
+  /**
+   * 点（原本 §8）。shape: SHAPES の1つ、yaku: 成立した役のキー、riichi: bool、dora・ura: 枚数
+   * 戻り値 { total, base, rows:[{key,name,pts}], yakuman, ok（役縛り）}
+   */
+  function score(shape, yaku, riichi, dora, ura) {
+    const ys = yaku.slice();
+    if (ys.includes('shimoAll')) { const i = ys.indexOf('shimo'); if (i >= 0) ys.splice(i, 1); } // 下ネタ一色なら下ネタ+1は重ねない
+    const ok = !shape.bind || ys.some((k) => YAKU[k] && YAKU[k].bind);
+    const rows = [];
+    const ym = ys.filter((k) => YAKU[k] && YAKU[k].yakuman);
+    let base;
+    if (ym.length) { base = YAKUMAN; ym.forEach((k) => rows.push({ key: k, name: YAKU[k].name, pts: YAKUMAN })); }
+    else {
+      rows.push({ key: 'shape', name: shape.lens.join('・'), pts: shape.pts });
+      for (const k of ys) rows.push({ key: k, name: YAKU[k].name, pts: YAKU[k].pts });
+      if (riichi) rows.push({ key: 'riichi', name: 'リーチ', pts: 1 });
+      base = Math.min(CAP, rows.reduce((a, r) => a + r.pts, 0));
+    }
+    if (dora) rows.push({ key: 'dora', name: 'ドラ', pts: dora });
+    if (ura) rows.push({ key: 'ura', name: '裏ドラ', pts: ura });
+    return { total: base + (dora || 0) + (ura || 0), base, rows, yakuman: ym.length > 0, ok };
+  }
+
+  // ---- 探索（おまかせ・ヒント・テンパイ） ----
+  /** 字の数を数える */
+  const countOf = (arr) => { const m = new Map(); for (const c of arr) m.set(c, (m.get(c) || 0) + 1); return m; };
+  /** 言葉 w を、手の字の数 cnt と オールマイティ wild 枚で作れるか。作れるなら使うオールマイティの数 */
+  function needWild(w, cnt) { const need = countOf(Array.from(w)); let wild = 0; for (const [c, n] of need) { const have = cnt.get(c) || 0; if (have < n) wild += n - have; } return wild; }
+  /**
+   * 手の字（8枚、'*' あり）を形の言葉に分ける方法を列挙する（成立する言葉だけ: 辞書・「お」・家族）
+   * 戻り値 [[言葉…]]（多すぎるときは limit で打ち切り）
+   */
+  function splits(dict, family, hand, lens, limit) {
+    limit = limit || 400;
+    const out = [];
+    const wildN = hand.filter((c) => c === WILD).length;
+    const cnt0 = countOf(hand.filter((c) => c !== WILD));
+    const famBy = Array.from({ length: 9 }, () => []);
+    for (const f of family || []) { const L = Array.from(f).length; if (L <= 8 && Array.from(f).every((c) => LETTERS.includes(c))) famBy[L].push(f); }
+    const order = lens.map((L, i) => [L, i]).sort((a, b) => b[0] - a[0]);
+    const pick = new Array(lens.length);
+    // 先に、手全体から作れる言葉だけに絞る（探索を速くする）
+    const pre = {};
+    for (const L of new Set(lens)) pre[L] = dict.byLen[L].concat(famBy[L]).filter((w) => needWild(w, cnt0) <= wildN);
+    const rec = (i, cnt, wild, minIdx) => {
+      if (out.length >= limit) return;
+      if (i === order.length) { out.push(pick.slice()); return; }
+      const [L, slot] = order[i];
+      const cands = pre[L];
+      const prevSame = i > 0 && order[i - 1][0] === L;
+      for (let j = prevSame ? minIdx : 0; j < cands.length; j++) {
+        const w = cands[j];
+        const nw = needWild(w, cnt);
+        if (nw > wild) continue;
+        const c2 = new Map(cnt);
+        for (const ch of Array.from(w)) { const h = c2.get(ch) || 0; if (h > 0) c2.set(ch, h - 1); }
+        pick[slot] = w;
+        rec(i + 1, c2, wild - nw, j);
+        if (out.length >= limit) return;
+      }
+    };
+    rec(0, cnt0, wildN, 0);
+    return out;
+  }
+  /** おまかせ: 自動判定の役だけで一番点の高い分け方。{shape, words, auto, total} か null */
+  function best(dict, family, hand, ctx) {
+    let top = null;
+    for (const sh of SHAPES.slice().sort((a, b) => b.pts - a.pts)) {
+      if (top && sh.pts + 40 < top.total) continue;
+      for (const ws of splits(dict, family, hand, sh.lens, 300)) {
+        const auto = autoYaku(ws, Object.assign({ family }, ctx));
+        const sc = score(sh, auto, ctx && ctx.riichi, 0, 0);
+        if (!sc.ok) continue;
+        if (!top || sc.total > top.total) top = { shape: sh, words: ws, auto, total: sc.total };
+      }
+    }
+    return top;
+  }
+  /** あがれるか（自動判定の言葉だけで） */
+  const canWin = (dict, family, hand, ctx) => !!best(dict, family, hand, ctx);
+  /**
+   * テンパイ: 7枚に何か1枚足せばあがれるか。あがれる字の一覧（オールマイティは数えない）。
+   * 7枚＋仮のオールマイティ1枚で一度だけ探索し、仮の1枚が埋めた字を集める（46字を1つずつ試すより速い）
+   */
+  const waitCache = new Map();
+  function waits(dict, family, hand7, ctx) {
+    const key = hand7.slice().sort().join('') + '|' + (family || []).join(',') + '|' + JSON.stringify(ctx || {});
+    if (waitCache.has(key)) return waitCache.get(key);
+    const base = countOf(hand7);
+    const realWild = base.get(WILD) || 0;
+    const found = new Set();
+    for (const sh of SHAPES) {
+      for (const ws of splits(dict, family, hand7.concat([WILD]), sh.lens, 4000)) {
+        // 仮の1枚（と本物のオールマイティ）が埋めた字
+        const need = countOf(ws.join(''));
+        const fill = [];
+        for (const [c, n] of need) { const have = base.get(c) || 0; for (let i = have; i < n; i++) fill.push(c); }
+        if (fill.length !== realWild + 1) continue;
+        if (!score(sh, autoYaku(ws, Object.assign({ family }, ctx)), false, 0, 0).ok) continue;
+        if (realWild === 0) found.add(fill[0]); else for (const c of fill) found.add(c);
+      }
+    }
+    const out = LETTERS.filter((c) => found.has(c));
+    if (waitCache.size > 2000) waitCache.clear();
+    waitCache.set(key, out);
+    return out;
+  }
+  /** 手で作れる言葉の候補（ヒント用。長い順に最大 n 個） */
+  function hints(dict, hand, n) {
+    const wildN = hand.filter((c) => c === WILD).length, cnt = countOf(hand.filter((c) => c !== WILD));
+    const out = [];
+    for (let L = Math.min(8, hand.length); L >= 2 && out.length < (n || 8); L--) for (const w of dict.byLen[L]) { if (needWild(w, cnt) <= wildN) { out.push(w); if (out.length >= (n || 8)) break; } }
+    return out;
+  }
+
+  const api = { TILES, WILD, LETTERS, COUNTS, toTiles, buildDict, wordStatus, SHAPES, shapeOf, YAKU, YAKUMAN, CAP, autoYaku, score, splits, best, canWin, waits, hints, needWild, countOf };
+  if (isNode) module.exports = api;
+  else root.MJJ = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
