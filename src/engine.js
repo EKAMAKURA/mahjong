@@ -172,7 +172,7 @@
     };
 
     // ---- 手番 ----
-    const discard = (p, tile, riichiFlag, t) => {
+    const discard = (p, tile, riichiFlag, t, auto) => {
       const h = st.hands[p].concat([st.drawn]);
       const rest = h.filter((x) => x !== tile);
       let riichi = false;
@@ -182,7 +182,7 @@
       st.hands[p] = rest; st.drawn = null;
       if (R.ippatsu[p] === 'turn') R.ippatsu[p] = false;
       if (riichi) { st.riichi[p] = { at: st.river.length, t }; R.ippatsu[p] = 'wait'; }
-      st.river.push({ p, tile, t, riichi });
+      st.river.push(auto ? { p, tile, t, riichi, auto: true } : { p, tile, t, riichi });
       R.lastDisc = { p, tile, t };
       begin('ron', t, lim('ron'));
     };
@@ -332,7 +332,7 @@
         if (a.f !== m) continue;
         if (a.k === 'to') {
           if (st.limit == null || a.t < st.start + st.limit) continue;
-          if (st.phase === 'turn') discard(pidAt(st.turn), st.drawn, false, a.t);
+          if (st.phase === 'turn') discard(pidAt(st.turn), st.drawn, false, a.t, true); // 時間切れの自動の捨て
           else if (st.phase === 'declare') omakase(a.t);
           else if (st.phase === 'vote') finishVote(a.t);
           else if (st.phase === 'score') startRound(st.k + 1, a.t);

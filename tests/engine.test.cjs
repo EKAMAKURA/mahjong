@@ -422,3 +422,15 @@ test('時間制限なし（U6）: 手番・宣言・投票・点数発表に締�
   assert.equal(st.phase, 'turn'); assert.equal(st.deadline, null);
   assert.ok(E.badMeta(metaOf(3, [1, 2, 3], { untimed: 'yes' })), 'untimed は真偽値');
 });
+
+test('時間切れの自動の捨てには印が付く（画面で知らせる）', () => {
+  const meta = metaOf(2, [11, 12]), rec = recOf();
+  let st = R(meta, rec);
+  rec.add(0, { p: 'p1', k: 'to', f: st.mark, t: T0 + 46500 });
+  st = R(meta, rec);
+  assert.equal(st.river[0].auto, true);
+  st = R(meta, rec, T0 + 50000);
+  rec.add(0, { p: 'p1', k: 'disc', f: st.mark, t: T0 + 51000, tile: st.drawn });
+  st = R(meta, rec);
+  assert.equal(st.river[1].auto, undefined, '自分で捨てた牌には付かない');
+});

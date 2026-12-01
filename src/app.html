@@ -438,9 +438,10 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
     for (const ev of st.events.slice(seen)) {
       if (ev.kind === 'cancel') {
         const why = { word: '言葉が不成立', bind: '役が足りない', none: '時間切れ（あがれる並びなし）' }[ev.why] || '';
-        toast(nameOf(st, ev.p) + 'のあがりは取り消し（' + why + (ev.pen ? '・−' + ev.pen + '点' : '') + '）', true);
+        const next = ev.win === 'tsumo' ? '。' + nameOf(st, ev.p) + 'がもう一度1枚捨てます' : st.phase === 'declare' && st.win ? '。' + nameOf(st, st.win.p) + 'のロンに移ります' : st.phase === 'turn' ? '。次は' + nameOf(st, st.players[st.turn]) + 'の番' : '';
+        toast(nameOf(st, ev.p) + 'のあがりは取り消し（' + why + (ev.pen ? '・−' + ev.pen + '点' : '') + '）' + next, true);
         SFX.bad();
-      } else if (ev.kind === 'back') toast(nameOf(st, ev.p) + 'はあがりをやめました');
+      } else if (ev.kind === 'back') toast(nameOf(st, ev.p) + 'はあがりをやめました' + (ev.win === 'tsumo' ? '（そのまま' + nameOf(st, ev.p) + 'の番）' : ''));
     }
     S.seenEvents[table.id] = st.events.length;
   }
@@ -750,7 +751,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
   }
   function phaseLabel(st) {
     if (st.phase === 'turn') return st.players[st.turn] === S.me ? 'あなたの番' : nameOf(st, st.players[st.turn]) + 'の番';
-    if (st.phase === 'ron') return 'ロン受付';
+    if (st.phase === 'ron') return 'ロン受付（次は' + nameOf(st, st.players[(st.turn + 1) % st.players.length]) + 'の番）';
     if (st.phase === 'declare') return nameOf(st, st.win.p) + 'が宣言中';
     if (st.phase === 'vote') return '投票';
     if (st.phase === 'score') return st.result && st.result.draw ? '流局' : '点数発表';
@@ -759,10 +760,12 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
   /** 場面が変わったときの演出・下ごしらえ */
   function onNewMark(table, st, prev) {
     S.sel = null; S.picker = null;
+    if (st.phase === 'turn' && st.river.length === 0 && !st.noWin) once('round:' + table.id + st.k, () => toast('第' + (st.k + 1) + '局。親は' + nameOf(st, st.players[st.dealer]) + '（親から始めます）'));
     if (st.phase === 'ron') {
       once('tan:' + table.id + st.mark, SFX.tan);
       const last = st.river[st.river.length - 1];
       if (last && last.riichi) once('rii:' + table.id + st.mark, () => { SFX.riichi(); overlay('band', nameOf(st, last.p) + ' リーチ！', 1300); });
+      if (last && last.auto) once('auto:' + table.id + st.mark, () => toast(nameOf(st, last.p) + 'は時間切れ：ツモった牌を自動で捨てました'));
     }
     if (st.phase === 'declare') once('cut:' + table.id + st.mark, () => { SFX.win(); overlay('cutin', st.win.kind === 'tsumo' ? 'ツモ！' : 'ロン！', 1400); });
     if (st.phase === 'declare' && st.win.p === S.me) S.decl = initDecl(table, st);
