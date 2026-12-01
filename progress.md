@@ -7,16 +7,18 @@
 - 再生 `src/engine.js`、同期 `src/game.js`（ルール・当番）、画面 `src/app.html`（辞書は build.cjs で埋め込み）。
 - 試験: 判定9・再生13・結合6・画面の通し2・ルール3。`.\verify.ps1` 7項目 PASS（2026-12-01）。
 
+- 実装レビュー REVISE（高0・中5・低11）→ 全部反映。中3 はユーザーの決定 U4（ロンの取り消しは同時ロンの次の人へ・もどるは1手番1回）。verify 7項目 PASS。
+- ルール再生成（`../ゲーム仕様書/firebase.rules.json`。mahjong 以外は前と同じ）。
+
 ## 実行中
-- 実装レビュー（impl-reviewer）。
+- なし。
 
 ## ブロック中（ユーザー待ち）
 - GitHub に `mahjong` リポジトリ作成・Pages 設定・Firebase ルールの貼り直し（公開のとき）。
 
 ## 次にやること
-1. 実装レビューの指摘を直す → verify。
-2. 公開（`docs/02_setup.md`）: ルール再生成（`../ゲーム仕様書/tools/make_rules.cjs`）→ 貼り直し → 実 Firebase で確認（殿堂は書かない）→ deploy → 台帳を公開済みに → ホームを deploy。
-3. 家族の実機確認（2台以上・iPhone の並べ替え・音）。遊んだ後に原本 §13 の調整。
+1. 公開（`docs/02_setup.md`）: ルール再生成（`../ゲーム仕様書/tools/make_rules.cjs`）→ 貼り直し → 実 Firebase で確認（殿堂は書かない）→ deploy → 台帳を公開済みに → ホームを deploy。
+2. 家族の実機確認（2台以上・iPhone の並べ替え・音）。遊んだ後に原本 §13 の調整。
 
 ## 変更したファイルと理由
 - `docs/01_spec.md`: 仕様レビューの反映（§9）。
