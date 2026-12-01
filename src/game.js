@@ -122,12 +122,14 @@
     if (table.meta.ver !== E.ENGINE_VER) return { table, st: null, verMismatch: true };
     return { table, st: E.replay(table.meta, table, dict, now), verMismatch: false };
   }
+  /** カタカナをひらがなに（家族の名前の入力。§9.7） */
+  const toHira = (s) => String(s || '').replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
   /** 待合室の家族の名前（ひらがな）。牌の字にして1〜8字・牌の字だけ・重複なし */
   function cleanFamily(list) {
     const out = [], seen = new Set();
     for (const s of arr(list)) {
       if (typeof s !== 'string') continue;
-      const v = s.trim(); const t = J.toTiles(v);
+      const v = toHira(s.trim()); const t = J.toTiles(v);
       if (!v || Array.from(v).length > NAME_MAX || !Array.from(t).every((c) => J.LETTERS.includes(c)) || seen.has(t)) continue;
       seen.add(t); out.push(v);
       if (out.length >= FAMILY_MAX) break;
@@ -136,7 +138,7 @@
   }
   /** 家族の名前として登録できるか。できなければ理由 */
   function familyError(s, list) {
-    const v = String(s || '').trim();
+    const v = toHira(String(s || '').trim());
     if (!v) return '名前を入れてください';
     if (!/^[ぁ-ゖー]+$/.test(v)) return 'ひらがなで入れてください';
     if (Array.from(v).length > NAME_MAX) return NAME_MAX + '文字までです';
@@ -267,7 +269,7 @@
     return null;
   }
 
-  const api = { ID, FAMILY_MAX, NAME_MAX, STAMPS, STAMP_N, VOTE_ITEMS, TO_GRACE, AFTER_STALL, rules, parseTable, derive, cleanFamily, familyError, hallEntry, cleanDecl, Actions, duty };
+  const api = { ID, FAMILY_MAX, NAME_MAX, STAMPS, STAMP_N, VOTE_ITEMS, TO_GRACE, AFTER_STALL, rules, parseTable, derive, toHira, cleanFamily, familyError, hallEntry, cleanDecl, Actions, duty };
   if (isNode) module.exports = api;
   else root.GAME = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

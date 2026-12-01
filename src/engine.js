@@ -335,7 +335,7 @@
         } else if (st.phase === 'ron') {
           if (a.k === 'ron' && a.p !== R.lastDisc.p && a.t >= st.start && a.t < st.start + LIMIT.ron && !st.rons.includes(a.p)) st.rons.push(a.p);
         } else if (st.phase === 'declare') {
-          if (a.p !== st.win.p || !inTime) continue;
+          if (a.p !== st.win.p || a.t < st.start || !inTime) continue;
           if (a.k === 'decl') { const parsed = parseDecl(a.decl, st.win.hand8); if (parsed) evaluate(parsed, a.t, false); }
           else if (a.k === 'back') backWin(a.t);
         } else if (st.phase === 'score') {

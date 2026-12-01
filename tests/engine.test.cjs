@@ -331,3 +331,48 @@ test('殿堂の判定: 押した数×2 ≥ あがった人以外の人数', () =
 test('家族の名前: 牌の字に直し、「を」や9字以上は使わない・家族役が付く', () => {
   assert.deepEqual(E.familyTiles(['じろう', 'をばけ', 'たろう', 'あいうえおかきくけ', 'ジロウ']), ['しろう', 'たろう']);
 });
+
+test('一発: リーチの捨てから自分の次のツモまで（間のロンを含む）。その次の手番では付かない', () => {
+  let f = null;
+  for (let s = 0; s < 400 && !f; s++) {
+    const d = E.dealRound(s, 2, 0); const h8 = d.hands[0].concat([d.wall[d.drawPos]]);
+    for (const x of h8) { const rest = h8.filter((y) => y !== x); if (J.waits(dict, [], L(rest), {}, 1).length) { f = { s, x }; break; } }
+  }
+  const meta = metaOf(2, [f.s, 3]);
+  const base = () => { const rec = recOf(); let st = R(meta, rec); rec.add(0, { p: 'p0', k: 'disc', f: st.mark, t: T0 + 1000, tile: f.x, riichi: true }); return rec; };
+  // 相手の捨てにロン → 一発
+  let rec = base(); let st = R(meta, rec, T0 + 4000);
+  rec.add(0, { p: 'p1', k: 'disc', f: st.mark, t: T0 + 5000, tile: st.drawn });
+  st = R(meta, rec);
+  rec.add(0, { p: 'p0', k: 'ron', f: st.mark, t: T0 + 5100 });
+  st = R(meta, rec, T0 + 8000);
+  assert.equal(st.phase, 'declare'); assert.equal(st.win.ctx.ippatsu, true, 'ロン（間のロン）');
+  // 次のツモであがり → 一発
+  rec = base(); st = R(meta, rec, T0 + 4000);
+  rec.add(0, { p: 'p1', k: 'disc', f: st.mark, t: T0 + 5000, tile: st.drawn });
+  st = R(meta, rec, T0 + 8000);
+  assert.equal(st.turn, 0);
+  rec.add(0, { p: 'p0', k: 'win', f: st.mark, t: T0 + 8500 });
+  st = R(meta, rec);
+  assert.equal(st.win.ctx.ippatsu, true, '次のツモ'); assert.equal(st.win.ctx.ikinari, false, '2回目の手番はいきなりでない');
+  // 次のツモで捨てたら、その次の手番では付かない
+  rec = base(); st = R(meta, rec, T0 + 4000);
+  rec.add(0, { p: 'p1', k: 'disc', f: st.mark, t: T0 + 5000, tile: st.drawn });
+  st = R(meta, rec, T0 + 8000);
+  rec.add(0, { p: 'p0', k: 'disc', f: st.mark, t: T0 + 8500, tile: st.drawn });
+  st = R(meta, rec, T0 + 12000);
+  rec.add(0, { p: 'p1', k: 'disc', f: st.mark, t: T0 + 12500, tile: st.drawn });
+  st = R(meta, rec, T0 + 16000);
+  rec.add(0, { p: 'p0', k: 'win', f: st.mark, t: T0 + 16500 });
+  st = R(meta, rec);
+  assert.equal(st.win.ctx.ippatsu, false);
+});
+
+test('役満が重なっても30で1行・家族の名前はカタカナもひらがなに直して登録', () => {
+  const sc = J.score(J.shapeOf([8]), ['kazokuAll', 'shimoAll'], true, 1, 0);
+  assert.equal(sc.total, 31); assert.equal(sc.rows.filter((r) => r.pts === 30).length, 1);
+  const G = require('../src/game.js');
+  assert.equal(G.familyError('タロウ', []), null);
+  assert.deepEqual(G.cleanFamily(['タロウ', 'たろう']), ['たろう']);
+  assert.match(G.familyError('ヲサム', []), /牌に無い字/);
+});

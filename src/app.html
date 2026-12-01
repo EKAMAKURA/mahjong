@@ -451,7 +451,8 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
     const { table, st } = S.view;
     if (!S.db || !table || !st || dutyBusy || Date.now() < dutyPauseUntil) return;
     // リーチ中の自分の番: ツモ牌を約1秒後に自動で捨てる（あがれるときは待つ）
-    if (st.phase === 'turn' && st.players[st.turn] === S.me && st.riichi[S.me] && serverNow() >= st.start + 1200 && !canWinNow(st)) {
+    if (st.phase === 'turn' && st.players[st.turn] === S.me && st.riichi[S.me] && serverNow() >= st.start + 1200 && !canWinNow(st) && S.autoDisc !== table.id + st.mark) {
+      S.autoDisc = table.id + st.mark;
       dutyBusy = true;
       try { await writeAct({ k: 'disc', tile: st.drawn }, st.mark); } catch (e) { console.warn(e); dutyPauseUntil = Date.now() + 2000; } finally { dutyBusy = false; }
       return;
@@ -487,6 +488,8 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
     for (let tries = 0; tries < 4; tries++) {
       const { table, st } = S.view;
       if (!table || !st || st.mark !== mark) return false;
+      const early = st.start + 300 - serverNow();
+      if (early > 0 && early < 4000) { await new Promise((r) => setTimeout(r, early)); continue; }
       if (await G.Actions.act(S.db, table.id, st.k, (table.log[st.k] || []).length, Object.assign({ p: S.me, f: mark }, a))) return true;
       await new Promise((r) => setTimeout(r, 150));
     }
@@ -627,11 +630,16 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
   const myTurn = (st) => st.phase === 'turn' && st.players[st.turn] === S.me;
   const famKey = (st) => st.family.join(',');
   function canWinNow(st) {
-    if (!myTurn(st) || st.drawn == null) return false;
+    if (!myTurn(st) || st.drawn == null || st.noWin) return false;
     const ids = myHand(st).concat([st.drawn]);
     return !!memo('win:' + ids.map(L).sort().join('') + ':' + famKey(st), () => J.best(DICT, st.family, ids.map(L), {}));
   }
-  const waitsOf = (st, ids7) => memo('wait:' + ids7.map(L).sort().join('') + ':' + famKey(st), () => J.waits(DICT, st.family, ids7.map(L), {}));
+  /** 待ちの字。オールマイティのある7枚は重いので、テンパイかどうか（1字）だけ調べる（{list, many}） */
+  function waitsOf(st, ids7) {
+    const many = ids7.some((x) => L(x) === J.WILD);
+    const list = memo('wait:' + ids7.map(L).sort().join('') + ':' + famKey(st) + ':' + many, () => J.waits(DICT, st.family, ids7.map(L), {}, many ? 1 : undefined));
+    return { list, many };
+  }
   function tileEl(id, opts) {
     opts = opts || {};
     const c = L(id), wild = c === J.WILD;
@@ -702,7 +710,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
       const body = h('div', { style: 'display:flex;flex-direction:column;gap:10px' });
       const foot = h('div', { class: 'center' });
       put(root, head, cards, timeRow, body, foot);
-      let lastMark = null, stampSig = '';
+      let lastMark = null, stampSig = '', lastBody = '';
       return () => {
         const { table, st } = S.view;
         if (!table || !st || st.phase === 'final' || st.stopped) return;
@@ -713,10 +721,14 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
         cards.replaceChildren(playerCards(table, st));
         label.textContent = phaseLabel(st);
         if (st.mark !== lastMark) { onNewMark(table, st, lastMark); lastMark = st.mark; }
-        if (st.phase === 'turn' || st.phase === 'ron') body.replaceChildren(...boardView(table, st));
-        else if (st.phase === 'declare') body.replaceChildren(...(st.win.p === S.me ? declareView(table, st) : waitDeclareView(table, st)));
+        const myDecl = st.phase === 'declare' && st.win.p === S.me;
+        const bodySig = st.mark + ':' + (S.declRev || 0);
+        if (myDecl && bodySig === lastBody) { /* 他の人の presence・スタンプでは描き直さない */ }
+        else if (st.phase === 'turn' || st.phase === 'ron') body.replaceChildren(...boardView(table, st));
+        else if (st.phase === 'declare') body.replaceChildren(...(myDecl ? declareView(table, st) : waitDeclareView(table, st)));
         else if (st.phase === 'vote') body.replaceChildren(...(st.win.p !== S.me && isPlayer(st) ? voteView(table, st) : waitVoteView(table, st)));
         else if (st.phase === 'score') body.replaceChildren(...scoreView(table, st));
+        lastBody = myDecl ? bodySig : '';
         foot.replaceChildren(isPlayer(st) ? abortButton(table, st) : h('div', { class: 'note', text: '観戦中です（次のゲームから参加できます）' }), h('div', { class: 'note', text: connText() }));
         S.tick = () => {
           const v = S.view.st, tb = S.view.table;
@@ -776,11 +788,12 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
     const hand = myHand(st);
     const hint = h('div', { class: 'hint' });
     let tenpai = false;
-    const waitText = (w) => w.slice(0, 12).join('') + (w.length > 12 ? '…' : '');
+    const waitText = (w) => (w.many ? '★があるので待ちはたくさん' : '待ち: ' + w.list.slice(0, 12).join('') + (w.list.length > 12 ? '…' : ''));
     if (mine) {
       if (canWinNow(st)) hint.append(h('div', { class: 't', text: 'あがれます！「あがり」を押そう' }));
-      else if (S.sel != null) { const rest = hand.concat([st.drawn]).filter((x) => x !== S.sel); const w = waitsOf(st, rest); tenpai = w.length > 0; if (tenpai) hint.append(h('div', { class: 't', text: 'これを捨てるとテンパイ（待ち: ' + waitText(w) + '）' })); }
-    } else if (hand.length === 7) { const w = waitsOf(st, hand); tenpai = w.length > 0; if (tenpai) hint.append(h('div', { class: 't', text: 'あと1枚であがれます（待ち: ' + waitText(w) + '）' })); }
+      // あがれる手でも、選んだ牌を捨ててリーチできる（再生と同じ条件）
+      if (S.sel != null) { const rest = hand.concat([st.drawn]).filter((x) => x !== S.sel); const w = waitsOf(st, rest); tenpai = w.list.length > 0; if (tenpai) hint.append(h('div', { class: 't', text: 'これを捨てるとテンパイ（' + waitText(w) + '）' })); }
+    } else if (hand.length === 7) { const w = waitsOf(st, hand); tenpai = w.list.length > 0; if (tenpai) hint.append(h('div', { class: 't', text: 'あと1枚であがれます（' + waitText(w) + '）' })); }
     const letters = hand.concat(mine && st.drawn != null ? [st.drawn] : []).map(L);
     const words = memo('hint:' + letters.slice().sort().join(''), () => J.hints(DICT, letters, 8));
     hint.append(h('div', { class: 'chips' }, ...(words.length ? words.map((w) => h('span', { class: 'chip', text: w })) : [h('span', { class: 'note', text: '作れる言葉の候補はここに出ます' })])));
@@ -886,6 +899,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
     return { lens, words, show };
   }
   function declareView(table, st) {
+    const redraw = () => { S.declRev = (S.declRev || 0) + 1; render(); }; // 自分の操作で描き直す（他の人の更新では描き直さない）
     const d = S.decl || (S.decl = initDecl(table, st));
     const { lens, words, show } = declWords(d);
     const shape = J.shapeOf(lens);
@@ -894,11 +908,11 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
     // 牌と区切り
     const row = h('div', { class: 'declrow' });
     d.order.forEach((id, i) => {
-      if (i > 0) row.append(h('button', { class: 'gap' + (d.cuts.has(i) ? ' on' : ''), 'aria-label': '区切り ' + i, onclick: () => { if (d.cuts.has(i)) d.cuts.delete(i); else d.cuts.add(i); render(); } }));
+      if (i > 0) row.append(h('button', { class: 'gap' + (d.cuts.has(i) ? ' on' : ''), 'aria-label': '区切り ' + i, onclick: () => { if (d.cuts.has(i)) d.cuts.delete(i); else d.cuts.add(i); redraw(); } }));
       const letter = L(id) === J.WILD ? d.wild[id] : L(id);
       const el = tileEl(id, { button: true, show: d.kana[id] || letter, cls: S.picker === id ? 'sel' : '' });
-      el.addEventListener('click', () => { if (S.justDragged) { S.justDragged = false; return; } S.picker = S.picker === id ? null : id; render(); });
-      dragable(el, i, d.order, (next) => { d.order = next; render(); });
+      el.addEventListener('click', () => { if (S.justDragged) { S.justDragged = false; return; } S.picker = S.picker === id ? null : id; redraw(); });
+      dragable(el, i, d.order, (next) => { d.order = next; redraw(); });
       row.append(el);
     });
     out.push(row);
@@ -906,8 +920,8 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
       const id = S.picker, wild = L(id) === J.WILD;
       const base = wild ? d.wild[id] : L(id);
       const pick = h('div', { class: 'picker' });
-      if (wild) pick.append(h('div', { class: 'note', style: 'width:100%;text-align:center', text: '★の字をえらぶ' }), ...J.LETTERS.map((c) => h('button', { onclick: () => { d.wild[id] = c; delete d.kana[id]; render(); } }, c)));
-      pick.append(h('div', { class: 'note', style: 'width:100%;text-align:center', text: '表示する字（濁点・小さい字）' }), ...KANA_VARIANTS[base].map((k) => h('button', { onclick: () => { if (k === base) delete d.kana[id]; else d.kana[id] = k; S.picker = null; render(); } }, k)));
+      if (wild) pick.append(h('div', { class: 'note', style: 'width:100%;text-align:center', text: '★の字をえらぶ' }), ...J.LETTERS.map((c) => h('button', { onclick: () => { d.wild[id] = c; delete d.kana[id]; redraw(); } }, c)));
+      pick.append(h('div', { class: 'note', style: 'width:100%;text-align:center', text: '表示する字（濁点・小さい字）' }), ...KANA_VARIANTS[base].map((k) => h('button', { onclick: () => { if (k === base) delete d.kana[id]; else d.kana[id] = k; S.picker = null; redraw(); } }, k)));
       out.push(pick);
     }
     // 言葉ごとの判定
@@ -916,10 +930,10 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
     out.push(h('div', { class: 'words' }, ...words.map((w, i) => h('div', { class: 'word' }, h('b', { text: show[i] }), h('span', { class: 'badge' + (statuses[i] === 'vote' ? ' vote' : ''), text: lab[statuses[i]] })))));
     // 投票の役
     const c = d.claims;
-    const cb = (k, text) => { const i = h('input', { type: 'checkbox', onchange: () => { if (i.checked) c[k] = true; else delete c[k]; render(); } }); i.checked = !!c[k]; return h('label', { class: 'chk' }, i, text); };
+    const cb = (k, text) => { const i = h('input', { type: 'checkbox', onchange: () => { if (i.checked) c[k] = true; else delete c[k]; redraw(); } }); i.checked = !!c[k]; return h('label', { class: 'chk' }, i, text); };
     const theme = h('input', { class: 'in', type: 'text', maxlength: 12, placeholder: 'テーマ（例：たべもの）', value: typeof c.isshoku === 'string' ? c.isshoku : '' });
     theme.addEventListener('input', () => { c.isshoku = theme.value; });
-    theme.addEventListener('change', () => render());
+    theme.addEventListener('change', () => redraw());
     // 点の見込み
     let estimate = null, warn = '';
     if (!shape) warn = '形が違います（3・3・2、4・4、5・3、2・2・2・2、6・2、7・1、8 のどれか）';
@@ -1026,7 +1040,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
       if (isPlayer(st) && S.me !== r.p) out.push(h('button', { class: 'sub', style: 'border-color:#d4a72c;color:#fcd34d', disabled: !!hv[S.me], onclick: () => act(() => G.Actions.hallVote(S.db, table.id, st.k, S.me), 'hallv') }, (hv[S.me] ? '殿堂入り！を押しました' : '殿堂入り！') + '（' + hs.count + '/' + hs.eligible + '）'));
       if (hs.made) out.push(h('div', { class: 'center' }, h('span', { class: 'hanko', text: '殿堂入り' })));
     }
-    out.push(h('div', { class: 'rank' }, ...st.players.slice().sort((a, b) => st.points[b] - st.points[a]).map((p, i) => h('div', null, h('span', { text: (i + 1) + '位 ' + nameOf(st, p) }), h('b', { text: st.points[p] + '点' })))));
+    out.push(h('div', { class: 'rank' }, ...E.standings(st).list.map((x) => h('div', null, h('span', { text: x.place + '位 ' + nameOf(st, x.pid) }), h('b', { text: x.total + '点' })))));
     if (isPlayer(st)) out.push(h('button', { onclick: () => act(() => writeAct({ k: 'next' }, st.mark), 'next') }, st.k + 1 < st.players.length ? 'つぎの局へ' : '最終結果へ'), stampBox(table, st));
     return out;
   }

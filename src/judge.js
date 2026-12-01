@@ -120,7 +120,7 @@
     const rows = [];
     const ym = ys.filter((k) => YAKU[k] && YAKU[k].yakuman);
     let base;
-    if (ym.length) { base = YAKUMAN; ym.forEach((k) => rows.push({ key: k, name: YAKU[k].name, pts: YAKUMAN })); }
+    if (ym.length) { base = YAKUMAN; rows.push({ key: ym[0], name: ym.map((k) => YAKU[k].name).join('・'), pts: YAKUMAN }); } // 役満が重なっても30（1行にまとめる）
     else {
       rows.push({ key: 'shape', name: shape.lens.join('・'), pts: shape.pts });
       for (const k of ys) rows.push({ key: k, name: YAKU[k].name, pts: YAKU[k].pts });
