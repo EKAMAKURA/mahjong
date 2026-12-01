@@ -407,3 +407,18 @@ test('U4: ロンの取り消し・もどるは同時にロンした次の人に�
   rec2.add(0, { p: 'p0', k: 'back', f: st.mark, t: T0 + 4000 });
   assert.equal(R(meta, rec2).phase, 'declare', '2回目のもどるは無視');
 });
+
+test('時間制限なし（U6）: 手番・宣言・投票・点数発表に締め切りが無く to は無効、ロンの受付は10秒', () => {
+  const meta = metaOf(3, [11, 12, 13], { untimed: true }), rec = recOf();
+  let st = R(meta, rec);
+  assert.equal(st.phase, 'turn'); assert.equal(st.deadline, null);
+  rec.add(0, { p: 'p1', k: 'to', f: st.mark, t: T0 + 999999 });
+  assert.equal(R(meta, rec).phase, 'turn', '時間切れは無い');
+  rec.add(0, { p: 'p0', k: 'disc', f: st.mark, t: T0 + 600000, tile: st.drawn });
+  st = R(meta, rec);
+  assert.equal(st.phase, 'ron'); assert.equal(st.deadline, T0 + 600000 + 10000, 'ロンの受付は10秒');
+  assert.equal(R(meta, rec, T0 + 600000 + 9999).phase, 'ron');
+  st = R(meta, rec, T0 + 610000);
+  assert.equal(st.phase, 'turn'); assert.equal(st.deadline, null);
+  assert.ok(E.badMeta(metaOf(3, [1, 2, 3], { untimed: 'yes' })), 'untimed は真偽値');
+});

@@ -128,6 +128,10 @@ test('画面: 3人で 入口→待合室（家族の名前）→対局（捨て�
     await until(() => has(users[0], /牌に無い字/), '「を」は登録できない');
     typeIn(famIn, 'たろう'); btn(users[0], /^登録$/).fire('click');
     await until(() => users.every((u) => has(u, /たろう×/)), '家族の名前の共有');
+    btn(users[1], /時間制限: あり/).fire('click');
+    await until(() => users.every((u) => has(u, /時間制限: なし（ゆっくり）/) && has(u, /たろう×/)), '時間制限なしの共有（家族の名前は残る）');
+    btn(users[1], /時間制限: なし/).fire('click');
+    await until(() => users.every((u) => has(u, /時間制限: あり/) && has(u, /たろう×/)), '時間制限ありに戻す');
     btn(users[2], /はじめる（3人）/).fire('click');
     const t1 = await until(() => view().table, '開始');
     assert.equal(t1.meta.players[0], pidOf(users[2]), '押した人が第1局の親');

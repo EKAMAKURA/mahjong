@@ -38,7 +38,7 @@
     const pCount = (i) => "newData.child('players/" + i + "').exists() === newData.child('seeds/" + i + "').exists()";
     return {
       presence: { $pid: Object.assign({ '.write': true, '.validate': "newData.hasChildren(['name','lastSeen']) && " + str('name', 12) + " && newData.child('lastSeen').isNumber() && " + optStr('icon', 20) }, only(['name', 'lastSeen', 'icon'])) },
-      settings: Object.assign({ '.write': true }, only([], { family: famList })),
+      settings: Object.assign({ '.write': true }, only([], { family: famList, untimed: isBool })),
       current: {
         '.write': '!data.exists() || !newData.exists()',
         '.validate': "newData.isString() && root.child('" + base + "/tables/' + newData.val() + '/meta').exists()",
@@ -60,6 +60,7 @@
             '.validate': "newData.hasChildren(['players','names','host','seeds','ver','createdAt']) && newData.child('players/1').exists() && !newData.child('players/" + E.MAX_PLAYERS + "').exists() && " +
               [0, 1, 2, 3, 4, 5].map(pCount).join(' && ') + " && newData.child('host').isString() && newData.child('ver').isNumber() && newData.child('createdAt').val() === now",
           }, only(['players', 'names', 'icons', 'host', 'ver', 'createdAt'], {
+            untimed: isBool,
             seeds: { $i: { '.validate': 'newData.isNumber() && newData.val() >= 0' } },
             family: famList,
           })),
@@ -104,6 +105,7 @@
     if (!raw || !raw.meta) return null;
     const m = raw.meta;
     const meta = { players: arr(m.players), names: m.names || {}, icons: m.icons || {}, host: m.host, seeds: arr(m.seeds), family: arr(m.family), ver: m.ver, createdAt: m.createdAt };
+    if (m.untimed === true) meta.untimed = true;
     const log = {};
     for (const [k, v] of Object.entries(byK(raw.log))) log[k] = F.seq(v, 'a').map(normAct);
     return { id: tid, meta, log, votes: byK(raw.votes), stamps: byK(raw.stamps), hallVotes: byK(raw.hallVotes), hallMade: byK(raw.hallMade), after: raw.after || null };
@@ -168,7 +170,15 @@
       if (icon) v.icon = String(icon).slice(0, 20);
       return db.put('presence/' + pid, v);
     },
-    setFamily: (db, list) => db.put('settings', { family: cleanFamily(list) }),
+    /** 待合室の設定を書く（家族の名前・時間制限なし U6）。今の設定に patch を重ねて全体を書く */
+    setSettings(db, cur, patch) {
+      const m = Object.assign({ family: cleanFamily(cur && cur.family), untimed: !!(cur && cur.untimed === true) }, patch || {});
+      const v = { family: cleanFamily(m.family) };
+      if (m.untimed) v.untimed = true;
+      if (!v.family.length) delete v.family;
+      return Object.keys(v).length ? db.put('settings', v) : db.remove('settings');
+    },
+    setFamily: (db, list, cur) => Actions.setSettings(db, cur, { family: list }),
     /**
      * はじめる。online: 参加者 [{pid,name,icon}]。押した人が第1局の親（D5: players[0]）。rnd: 乱数。now: サーバー時刻（片付けの基準）
      * 戻り値: tid（自分が始めた）/ false（先に始められた）
@@ -189,6 +199,7 @@
       const seeds = players.map(() => Math.floor(rnd() * 2147483647));
       const meta = { players, names, icons, host: pid, seeds, family: cleanFamily(tree && tree.settings && tree.settings.family), ver: E.ENGINE_VER, createdAt: F.SERVER_TIME };
       if (!meta.family.length) delete meta.family;
+      if (tree && tree.settings && tree.settings.untimed === true) meta.untimed = true; // 時間制限なし（U6）
       const tid = F.newId();
       await db.put('tables/' + tid + '/meta', meta);
       let ok = false;

@@ -51,8 +51,8 @@ ul.people li { background: var(--deep); border-radius: 10px; padding: 6px 8px; d
 .tile.wild small { position: absolute; top: 1px; right: 3px; font-size: 10px; color: #b45309; }
 .tile.dora { color: var(--red); border-bottom-color: #d97706; }
 .tile.sel { transform: translateY(-12px); box-shadow: 0 0 0 3px var(--acc); }
-.tile.drawn { border-bottom-color: #f59e0b; margin-left: 10px; }
-.tile.drag { opacity: .6; transform: scale(1.1); }
+.tile.drawn { border-bottom-color: #f59e0b; box-shadow: 0 0 0 2px #f59e0b; }
+.tile.drag { opacity: .75; transform: translateY(-10px) scale(1.12); z-index: 2; }
 .tile.shimo { animation: puru .3s infinite; }
 @keyframes puru { 50% { transform: rotate(4deg); } }
 .hand { display: flex; gap: 3px; align-items: flex-end; justify-content: center; padding-top: 14px; min-height: 72px; }
@@ -511,7 +511,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
         const e = G.familyError(v, fams());
         famErr.textContent = e || '';
         if (e) return;
-        await G.Actions.setFamily(S.db, fams().concat([v]));
+        await G.Actions.setFamily(S.db, fams().concat([v]), S.tree && S.tree.settings);
         famIn.value = '';
       }, 'fam');
       const startBtn = h('button', { onclick: () => act(async () => {
@@ -527,6 +527,9 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
         else toast('この端末ではリンクを送れません', true);
       } }, 'リンクを送る');
       const conn = h('div', { class: 'note center' });
+      const untimedOn = () => !!(S.tree && S.tree.settings && S.tree.settings.untimed === true);
+      const timeBtn = h('button', { class: 'sub', onclick: () => act(() => G.Actions.setSettings(S.db, S.tree && S.tree.settings, { untimed: !untimedOn() }), 'fam') });
+      const timeNote = h('div', { class: 'note' });
       put(root,
         h('div', { class: 'row' }, h('div', { class: 'head', text: '待合室' }), h('div', { class: 'row' }, shareBtn, h('button', { class: 'sm sub', 'aria-label': 'プロフィール', onclick: () => { S.editing = true; S.screenKey = ''; render(); } }, iconEl(S.icon, 22)))),
         count, list,
@@ -537,7 +540,8 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
           h('div', { class: 'note', text: 'ひらがなで8文字まで。濁点は気にしなくてOK（「じろう」は「しろう」の牌で作れます）。「を」は牌に無いので使えません。' })),
         h('div', { class: 'card' },
           h('div', { class: 'cap', text: 'きまりごと' }),
-          h('div', { class: 'note', text: '2〜5人。人数と同じ局数（全員が1回ずつ親）。持ち点100から。1手20秒（親の1手目45秒）・宣言30秒・投票10秒。' })),
+          timeBtn, timeNote,
+          h('div', { class: 'note', text: '2〜5人。人数と同じ局数（全員が1回ずつ親）。持ち点100から。' })),
         startBtn,
         h('div', { class: 'note center', text: '待合室の誰でも「はじめる」を押せます。押した人が第1局の親です。' }),
         h('div', { class: 'row' }, h('button', { class: 'sub', style: 'flex:1', onclick: () => goPage('hall') }, '殿堂を見る'), h('button', { class: 'sub', style: 'flex:1', onclick: () => goPage('rules') }, '遊び方')),
@@ -549,10 +553,12 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
         count.textContent = 'あつまった人 ' + n + '人（2〜5人で遊べます）';
         list.replaceChildren(...on.map((p) => h('li', null, iconEl(p.icon), p.name + (p.pid === S.me ? '（自分）' : ''))));
         const fs = fams();
-        chips.replaceChildren(...(fs.length ? fs.map((nm) => h('span', { class: 'chip' }, nm, h('button', { 'aria-label': nm + 'を消す', onclick: () => act(() => G.Actions.setFamily(S.db, fams().filter((x) => x !== nm)), 'fam') }, '×'))) : [h('span', { class: 'note', text: 'まだ登録がありません' })]));
+        chips.replaceChildren(...(fs.length ? fs.map((nm) => h('span', { class: 'chip' }, nm, h('button', { 'aria-label': nm + 'を消す', onclick: () => act(() => G.Actions.setFamily(S.db, fams().filter((x) => x !== nm), S.tree && S.tree.settings), 'fam') }, '×'))) : [h('span', { class: 'note', text: 'まだ登録がありません' })]));
         startBtn.textContent = n > E.MAX_PLAYERS ? '5人までです（いま' + n + '人）' : n < E.MIN_PLAYERS ? 'あと' + (E.MIN_PLAYERS - n) + '人を待っています' : 'はじめる（' + n + '人）';
         startBtn.disabled = n < E.MIN_PLAYERS || n > E.MAX_PLAYERS;
         conn.textContent = connText();
+        timeBtn.textContent = '時間制限: ' + (untimedOn() ? 'なし（ゆっくり）' : 'あり');
+        timeNote.textContent = untimedOn() ? '持ち時間なし。ロンの受付だけ10秒。' : '1手20秒（親の1手目45秒）・宣言30秒・投票10秒・ロンの受付3秒。';
       };
     });
   }
@@ -606,7 +612,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
         h('p', { text: '役: 下ネタ+1・ひとこと+1・家族役+1・いきなり+1・一発+1・しりとり+3・〇〇一色+3・頭そろえ+5・ふたご+6・さかさま+10・韻踏み+10・わっか+10・下ネタ一色／家族一色は役満30。' }),
         h('p', { text: 'リーチ（あと1枚であがれるとき）+1、ドラ・裏ドラ1枚+1。ツモは全員から、ロンは捨てた人から点をもらいます。' }),
         h('p', { text: '罰: 辞書に無い言葉が投票で不成立なら−2、役が必要な形で役が全部不成立なら−1（あがりは取り消して続行）。' }),
-        h('p', { text: '操作: 牌をタップで選び、もう一度タップで捨てる。長押しして左右に動かすと並べ替え。宣言では牌の間をタップして区切り、牌をタップで濁点・小さい字・★の字を選びます。' }),
+        h('p', { text: '操作: 牌をタップで選び、もう一度タップで捨てる。左右にすべらせると並べ替え（自分の番でなくても、ツモった牌も）。宣言では牌の間をタップして区切り、牌をタップで濁点・小さい字・★の字を選びます。' }),
         h('p', { class: 'note', text: '辞書: JMdict（© Electronic Dictionary Research and Development Group）の common 語から名詞・形容詞を抜き出し、地名を足したもの。ライセンス: クリエイティブ・コモンズ 表示・継承（CC BY-SA）。' })),
         h('button', { class: 'sub', onclick: () => goPage(null) }, 'もどる'));
       return null;
@@ -799,7 +805,8 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
     hint.append(h('div', { class: 'chips' }, ...(words.length ? words.map((w) => h('span', { class: 'chip', text: w })) : [h('span', { class: 'note', text: '作れる言葉の候補はここに出ます' })])));
     out.push(hint);
     // 手牌
-    const order = handOrder(table, st, hand);
+    const withDrawn = mine && st.drawn != null;
+    const order = handOrder(table, st, hand.concat(withDrawn ? [st.drawn] : []));
     const handEl = h('div', { class: 'hand' + (tenpai || canWinNow(st) ? ' glow' : '') });
     const tapTile = (id) => {
       if (!mine) return;
@@ -807,18 +814,14 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
       if (S.sel === id) { S.sel = null; act(() => writeAct({ k: 'disc', tile: id }, st.mark), 'disc'); }
       else { S.sel = id; render(); }
     };
-    order.forEach((id, i) => {
-      const el = tileEl(id, { button: true, cls: S.sel === id ? 'sel' : '' });
-      el.addEventListener('click', () => { if (S.justDragged) { S.justDragged = false; return; } tapTile(id); });
-      dragable(el, i, order, (next) => { saveOrder(table, st, next); render(); });
+    order.forEach((id) => {
+      const isDrawn = withDrawn && id === st.drawn;
+      const el = tileEl(id, { button: true, cls: (isDrawn ? 'drawn' : '') + (S.sel === id ? ' sel' : '') });
+      if (isDrawn) el.setAttribute('aria-label', 'ツモった牌 ' + (L(id) === J.WILD ? 'オールマイティ' : L(id)));
+      el.addEventListener('click', () => { if (S.justDragged) return; tapTile(id); });
+      dragable(el, handEl, (next) => { saveOrder(table, st, next); render(); });
       handEl.append(el);
     });
-    if (mine && st.drawn != null) {
-      const d = tileEl(st.drawn, { button: true, cls: 'drawn' + (S.sel === st.drawn ? ' sel' : '') });
-      d.setAttribute('aria-label', 'ツモった牌 ' + (L(st.drawn) === J.WILD ? 'オールマイティ' : L(st.drawn)));
-      d.addEventListener('click', () => tapTile(st.drawn));
-      handEl.append(d);
-    }
     out.push(handEl);
     // ボタン
     const canRiichi = mine && !st.riichi[S.me] && S.sel != null && tenpai && st.wallLeft > 0;
@@ -828,32 +831,43 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
       h('button', { disabled: !mine || st.noWin, style: canWinNow(st) ? 'box-shadow:0 0 12px 3px rgba(253,230,138,.8)' : null, onclick: () => act(() => writeAct({ k: 'win' }, st.mark), 'win') }, 'あがり'),
       h('button', { class: 'sub', onclick: () => { S.stampOpen = !S.stampOpen; render(); } }, 'スタンプ')));
     if (S.stampOpen) out.push(stampBox(table, st));
-    if (mine) out.push(h('div', { class: 'note center', text: st.riichi[S.me] ? 'リーチ中: ツモった牌は自動で捨てます' : st.noWin ? 'あがりは取り消されました。1枚捨ててください' : '牌をタップで選び、もう一度タップで捨てる（リーチは選んでから）' }));
+    if (mine) out.push(h('div', { class: 'note center', text: st.riichi[S.me] ? 'リーチ中: ツモった牌は自動で捨てます' : st.noWin ? 'あがりは取り消されました。1枚捨ててください' : '牌をタップで選び、もう一度タップで捨てる（リーチは選んでから）。左右にすべらせると並べ替え' }));
     return out;
   }
-  /** 長押しで左右に動かす並べ替え（自分の番でなくてもできる） */
-  function dragable(el, index, order, done) {
-    let timerId = null, startX = 0, active = false, target = index;
-    const clear = () => { if (timerId) clearTimeout(timerId); timerId = null; };
-    el.addEventListener('pointerdown', (e) => {
-      startX = e.clientX; clear();
-      timerId = setTimeout(() => { active = true; S.dragging = true; el.classList.add('drag'); try { if (el.setPointerCapture) el.setPointerCapture(e.pointerId); } catch (x) { console.warn(x); } }, 300);
-    });
-    el.addEventListener('pointermove', (e) => {
-      if (!active) { if (Math.abs(e.clientX - startX) > 12) clear(); return; }
-      const w = el.getBoundingClientRect ? el.getBoundingClientRect().width + 3 : 43;
-      target = Math.max(0, Math.min(order.length - 1, index + Math.round((e.clientX - startX) / w)));
-      el.style.transform = 'translateX(' + (e.clientX - startX) + 'px) scale(1.1)';
-    });
-    const end = () => {
-      clear();
-      if (!active) return;
-      active = false; S.dragging = false; S.justDragged = true; el.classList.remove('drag'); el.style.transform = '';
-      const next = order.slice(); const [x] = next.splice(index, 1); next.splice(target, 0, x);
-      done(next);
+  /**
+   * 並べ替え（U7）: 牌を左右にすべらせると、その場でほかの牌が入れ替わる。長押しは要らない。
+   * 横に8px以上動いたらドラッグ、動かなければタップ（選ぶ・捨てる）。container の中の data-id を持つ牌の並びを done に渡す
+   */
+  function dragable(el, container, done) {
+    let sx = 0, sy = 0, down = false, active = false, pid = null;
+    const off = () => { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up); };
+    const move = (e) => {
+      if (!down || e.pointerId !== pid) return;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      if (!active) {
+        if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy)) return;
+        active = true; S.dragging = true; el.classList.add('drag');
+      }
+      if (e.preventDefault) e.preventDefault();
+      const tiles = Array.from(container.children).filter((c) => c !== el && c.getAttribute && c.getAttribute('data-id') != null);
+      let before = null;
+      for (const t of tiles) { const r = t.getBoundingClientRect(); if (e.clientX < r.left + r.width / 2) { before = t; break; } }
+      if (before) { if (el.nextSibling !== before) container.insertBefore(el, before); }
+      else if (tiles.length && el !== tiles[tiles.length - 1].nextSibling) container.insertBefore(el, tiles[tiles.length - 1].nextSibling);
     };
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
+    const up = (e) => {
+      if (e.pointerId !== pid) return;
+      down = false; off();
+      if (!active) return;
+      active = false; S.dragging = false; el.classList.remove('drag');
+      S.justDragged = true; setTimeout(() => { S.justDragged = false; }, 350); // ドラッグの後の click はタップにしない
+      done(Array.from(container.children).map((c) => (c.getAttribute ? c.getAttribute('data-id') : null)).filter((x) => x != null).map(Number));
+    };
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button > 0) return;
+      down = true; active = false; sx = e.clientX; sy = e.clientY; pid = e.pointerId;
+      off(); document.addEventListener('pointermove', move, { passive: false }); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+    });
   }
   /** おまかせ: 一番高いあがりの並び（無ければ長い言葉を先頭）に並べ直す */
   function omakaseOrder(table, st) {
@@ -911,8 +925,8 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
       if (i > 0) row.append(h('button', { class: 'gap' + (d.cuts.has(i) ? ' on' : ''), 'aria-label': '区切り ' + i, onclick: () => { if (d.cuts.has(i)) d.cuts.delete(i); else d.cuts.add(i); redraw(); } }));
       const letter = L(id) === J.WILD ? d.wild[id] : L(id);
       const el = tileEl(id, { button: true, show: d.kana[id] || letter, cls: S.picker === id ? 'sel' : '' });
-      el.addEventListener('click', () => { if (S.justDragged) { S.justDragged = false; return; } S.picker = S.picker === id ? null : id; redraw(); });
-      dragable(el, i, d.order, (next) => { d.order = next; redraw(); });
+      el.addEventListener('click', () => { if (S.justDragged) return; S.picker = S.picker === id ? null : id; redraw(); });
+      dragable(el, row, (next) => { if (next.length === d.order.length) d.order = next; redraw(); });
       row.append(el);
     });
     out.push(row);
@@ -960,7 +974,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
         const decl = { order: d.order.slice(), shape: lens, wild: d.wild, kana: d.kana, claims };
         return writeAct({ k: 'decl', decl }, st.mark);
       }, 'decl') }, 'この形で宣言する')));
-    out.push(h('div', { class: 'note center', text: '牌の間をタップで区切る・牌をタップで字をえらぶ・長押しで並べ替え。時間切れは「おまかせ」の並びで決まります。' }));
+    out.push(h('div', { class: 'note center', text: '牌の間をタップで区切る・牌をタップで字をえらぶ・左右にすべらせて並べ替え。時間切れは「おまかせ」の並びで決まります。' }));
     return out;
   }
   function waitDeclareView(table, st) {

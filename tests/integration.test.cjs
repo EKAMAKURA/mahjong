@@ -216,3 +216,22 @@ test('殿堂: current でないゲームには書けない・消せる', async (
   assert.equal(await G.Actions.writeHall(cs[1].db, tid, 0, entry), true, 'hall は消したので書けるが…');
   assert.ok(server().tables[tid].hallMade[0], '印は残る（当番は印を見て書き直さない）');
 });
+
+test('時間制限なし（U6）: 設定が meta に写り、締め切りが無い・当番は to を書かない・家族の名前は残る', async () => {
+  const cs = [client('a', 'はは'), client('b', 'ちち')];
+  const online = await join(cs);
+  await G.Actions.setFamily(cs[0].db, ['たろう'], null);
+  await waitFor(() => server().settings && server().settings.family, 'family');
+  await G.Actions.setSettings(cs[0].db, server().settings, { untimed: true });
+  await waitFor(() => server().settings && server().settings.untimed === true, 'untimed');
+  assert.deepEqual(G.cleanFamily(server().settings.family), ['たろう'], '家族の名前は残る');
+  await waitFor(() => cs.every((c) => c.db.tree && c.db.tree.settings && c.db.tree.settings.untimed), 'settings 同期');
+  const tid = await G.Actions.start(cs[0].db, cs[0].db.tree, online, 'a', seeded(8), NOW);
+  await synced(cs);
+  const { table, st } = view(cs[0]);
+  assert.equal(table.meta.untimed, true); assert.equal(st.deadline, null);
+  assert.equal(G.duty(cs[0].db.tree, table, st, NOW + 10 ** 9), null, '当番は書かない');
+  await G.Actions.setSettings(cs[0].db, server().settings, { untimed: false });
+  await waitFor(() => server().settings && !server().settings.untimed, 'untimed を戻す');
+  assert.ok(tid);
+});

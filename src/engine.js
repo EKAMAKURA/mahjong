@@ -9,7 +9,7 @@
 
   const ENGINE_VER = 1;
   const MIN_PLAYERS = 2, MAX_PLAYERS = 5, START_POINTS = 100, HAND = 7, FAMILY_MAX = 20;
-  const LIMIT = { turn: 20000, first: 45000, ron: 3000, declare: 30000, vote: 10000, score: 20000 };
+  const LIMIT = { turn: 20000, first: 45000, ron: 3000, declare: 30000, vote: 10000, score: 20000, ronUntimed: 10000 };
   const KINDS = ['disc', 'win', 'ron', 'decl', 'back', 'next', 'to'];
   const PEN = { word: 2, bind: 1 };
 
@@ -55,6 +55,7 @@
     if (sd.length !== n || !sd.every((s) => Number.isInteger(s) && s >= 0)) return '種';
     if (meta.family != null && (!Array.isArray(meta.family) || meta.family.length > FAMILY_MAX || !meta.family.every((s) => typeof s === 'string' && s.length <= 16))) return '家族の名前';
     if (typeof meta.createdAt !== 'number') return '時刻';
+    if (meta.untimed != null && typeof meta.untimed !== 'boolean') return '時間制限';
     return null;
   }
 
@@ -136,6 +137,9 @@
 
     const isP = (p) => P.includes(p);
     const pidAt = (s) => P[((s % NP) + NP) % NP];
+    const untimed = meta.untimed === true;
+    /** 場面の制限時間。時間制限なし（U6）なら null（ロンの受付だけは10秒。記録なしで締めるため） */
+    const lim = (k) => (untimed ? (k === 'ron' ? LIMIT.ronUntimed : null) : LIMIT[k]);
     const begin = (phase, t, limit) => { st.phase = phase; st.start = t; st.limit = limit; st.n += 1; };
 
     const startRound = (k, t) => {
@@ -156,15 +160,15 @@
       const p = pidAt(st.turn);
       R.turnsTaken[p] = (R.turnsTaken[p] || 0) + 1;
       if (R.ippatsu[p] === 'wait') R.ippatsu[p] = 'turn';
-      begin('turn', t, first ? LIMIT.first : LIMIT.turn);
+      begin('turn', t, lim(first ? 'first' : 'turn'));
     };
     /** ツモあがりの取り消し・もどる: 同じ人がツモ牌を持ったまま（§9.3・§9.5） */
-    const resumeTurn = (t, noWin) => { st.rons = []; st.win = null; st.noWin = !!noWin; begin('turn', t, LIMIT.turn); };
+    const resumeTurn = (t, noWin) => { st.rons = []; st.win = null; st.noWin = !!noWin; begin('turn', t, lim('turn')); };
     const ryukyoku = (t) => {
       st.drawn = null;
       st.result = { k: st.k, draw: true };
       st.results.push(st.result);
-      begin('score', t, LIMIT.score);
+      begin('score', t, lim('score'));
     };
 
     // ---- 手番 ----
@@ -180,7 +184,7 @@
       if (riichi) { st.riichi[p] = { at: st.river.length, t }; R.ippatsu[p] = 'wait'; }
       st.river.push({ p, tile, t, riichi });
       R.lastDisc = { p, tile, t };
-      begin('ron', t, LIMIT.ron);
+      begin('ron', t, lim('ron'));
     };
     const validDisc = (p, tile) => {
       if (!Number.isInteger(tile)) return false;
@@ -206,7 +210,7 @@
     // ---- 宣言 ----
     const openDeclare = (p, kind, hand8, from, tile, t, ctx, others) => {
       st.win = { p, kind, from, tile, hand8, riichi: !!st.riichi[p], ctx: { ikinari: !!ctx.ikinari, ippatsu: !!ctx.ippatsu }, others: others || [], noBack: !!ctx.noBack };
-      begin('declare', t, LIMIT.declare);
+      begin('declare', t, lim('declare'));
     };
     const doraCount = (hand8, id) => (id == null ? 0 : hand8.filter((x) => letter(x) !== J.WILD && letter(x) === letter(id)).length);
     /** 宣言を判定に回す（§9.5 ①） */
@@ -220,7 +224,7 @@
       for (const c of ['hitokoto', 'isshoku', 'shimo', 'shimoAll']) if (parsed.claims[c]) items.push(c);
       w.items = items;
       if (!items.length) { settleWin(t, {}); return; }
-      begin('vote', t, LIMIT.vote);
+      begin('vote', t, lim('vote'));
     };
     const settleWin = (t, passed) => {
       const w = st.win, d = w.decl;
@@ -244,7 +248,7 @@
         shape: d.shape.key, yaku, rows: sc.rows, total: sc.total, yakuman: sc.yakuman, dora: st.dora, ura: st.ura, doraN: dora, uraN: ura, pay, passed, items: w.items, theme: d.claims.isshoku || null, auto: w.auto,
       };
       st.results.push(st.result);
-      begin('score', t, LIMIT.score);
+      begin('score', t, lim('score'));
     };
     /** 取り消し（§9.5）。pen: 罰の点（0 もある） */
     const cancelWin = (t, pen, why) => {
@@ -279,7 +283,7 @@
     const voters = () => P.filter((p) => p !== st.win.p);
     const voteOf = (p) => {
       const v = voteRec[st.k] && voteRec[st.k][st.n] && voteRec[st.k][st.n][p];
-      if (!v || typeof v.t !== 'number' || v.t < st.start || v.t >= st.start + LIMIT.vote || !v.items || typeof v.items !== 'object') return null;
+      if (!v || typeof v.t !== 'number' || v.t < st.start || (st.limit != null && v.t >= st.start + st.limit) || !v.items || typeof v.items !== 'object') return null;
       const items = {};
       for (const it of st.win.items) items[it] = v.items[it] === true;
       return { items, t: v.t };
@@ -305,7 +309,7 @@
     const settle = (t) => {
       for (let g = 0; g < 4; g++) {
         if (st.phase === 'ron') {
-          const c = st.start + LIMIT.ron;
+          const c = st.start + st.limit;
           if (c > t) return;
           closeRon(c);
         } else if (st.phase === 'vote') {
@@ -344,7 +348,7 @@
             openDeclare(p, 'tsumo', st.hands[p].concat([st.drawn]), null, st.drawn, a.t, { ikinari: R.turnsTaken[p] === 1, ippatsu: R.ippatsu[p] === 'turn', noBack: !!st.backUsed });
           }
         } else if (st.phase === 'ron') {
-          if (a.k === 'ron' && a.p !== R.lastDisc.p && a.t >= st.start && a.t < st.start + LIMIT.ron && !st.rons.includes(a.p)) st.rons.push(a.p);
+          if (a.k === 'ron' && a.p !== R.lastDisc.p && a.t >= st.start && a.t < st.start + st.limit && !st.rons.includes(a.p)) st.rons.push(a.p);
         } else if (st.phase === 'declare') {
           if (a.p !== st.win.p || a.t < st.start || !inTime) continue;
           if (a.k === 'decl') { const parsed = parseDecl(a.decl, st.win.hand8); if (parsed) evaluate(parsed, a.t, false); }
