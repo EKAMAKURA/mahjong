@@ -376,3 +376,34 @@ test('役満が重なっても30で1行・家族の名前はカタカナもひ�
   assert.deepEqual(G.cleanFamily(['タロウ', 'たろう']), ['たろう']);
   assert.match(G.familyError('ヲサム', []), /牌に無い字/);
 });
+
+test('U4: ロンの取り消し・もどるは同時にロンした次の人に宣言を移す。もどるは1手番に1回', () => {
+  const meta = metaOf(4, [21, 22, 23, 24]), rec = recOf();
+  let st = R(meta, rec);
+  rec.add(0, { p: 'p0', k: 'disc', f: st.mark, t: T0 + 1000, tile: st.drawn });
+  st = R(meta, rec);
+  rec.add(0, { p: 'p3', k: 'ron', f: st.mark, t: T0 + 1500 });
+  rec.add(0, { p: 'p2', k: 'ron', f: st.mark, t: T0 + 1600 });
+  st = R(meta, rec, T0 + 4000);
+  assert.equal(st.win.p, 'p2');
+  rec.add(0, { p: 'p2', k: 'back', f: st.mark, t: T0 + 5000 });
+  st = R(meta, rec);
+  assert.equal(st.phase, 'declare'); assert.equal(st.win.p, 'p3', '次に近い人へ'); assert.equal(st.start, T0 + 5000); assert.deepEqual(st.win.others, []);
+  rec.add(0, { p: 'p3', k: 'to', f: st.mark, t: T0 + 35000 }); // 時間切れ（おまかせ無しなら取り消し → 次の人の手番）
+  st = R(meta, rec);
+  assert.ok(st.phase === 'turn' || st.phase === 'score' || st.phase === 'vote');
+  if (st.phase === 'turn') assert.equal(st.turn, 1, '残りがいなければ捨てた人の次の人');
+  // ツモ: あがり → もどる → あがり → もどる（2回目は無視）
+  const rec2 = recOf();
+  st = R(meta, rec2);
+  rec2.add(0, { p: 'p0', k: 'win', f: st.mark, t: T0 + 1000 });
+  st = R(meta, rec2);
+  assert.equal(st.win.noBack, false);
+  rec2.add(0, { p: 'p0', k: 'back', f: st.mark, t: T0 + 2000 });
+  st = R(meta, rec2);
+  rec2.add(0, { p: 'p0', k: 'win', f: st.mark, t: T0 + 3000 });
+  st = R(meta, rec2);
+  assert.equal(st.phase, 'declare'); assert.equal(st.win.noBack, true);
+  rec2.add(0, { p: 'p0', k: 'back', f: st.mark, t: T0 + 4000 });
+  assert.equal(R(meta, rec2).phase, 'declare', '2回目のもどるは無視');
+});

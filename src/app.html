@@ -953,7 +953,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
       cb('hitokoto', 'ひとこと（つなげると文になる）+1'), cb('shimo', '下ネタがある +1'), cb('shimoAll', '全部下ネタ（役満）'),
       words.length >= 2 ? h('div', { class: 'inrow' }, h('span', { class: 'note', style: 'flex:none;align-self:center', text: '〇〇一色 +3' }), theme) : null));
     out.push(h('div', { class: 'row' },
-      h('button', { class: 'sub', style: 'flex:1', onclick: () => act(() => writeAct({ k: 'back' }, st.mark), 'decl') }, 'もどる'),
+      st.win.noBack ? null : h('button', { class: 'sub', style: 'flex:1', onclick: () => act(() => writeAct({ k: 'back' }, st.mark), 'decl') }, 'もどる'),
       h('button', { style: 'flex:2', disabled: !shape, onclick: () => act(() => {
         const claims = {}; for (const k of ['hitokoto', 'shimo', 'shimoAll']) if (c[k]) claims[k] = true;
         if (c.isshoku && String(c.isshoku).trim() && words.length >= 2) claims.isshoku = String(c.isshoku).trim();

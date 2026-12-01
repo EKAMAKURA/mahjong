@@ -772,7 +772,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
     };
     const wallLeft = () => R.drawEnd - R.drawPos;
     const beginTurn = (s, t, first) => {
-      st.turn = ((s % NP) + NP) % NP; st.rons = []; st.win = null; st.noWin = false;
+      st.turn = ((s % NP) + NP) % NP; st.rons = []; st.win = null; st.noWin = false; st.backUsed = false;
       if (wallLeft() <= 0) { ryukyoku(t); return; }
       st.drawn = R.wall[R.drawPos]; R.drawPos += 1;
       const p = pidAt(st.turn);
@@ -816,14 +816,18 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
       if (st.rons.length) {
         const ds = st.seat[d.p];
         const sorted = st.rons.slice().sort((a, b) => ((st.seat[a] - ds + NP) % NP) - ((st.seat[b] - ds + NP) % NP));
-        const p = sorted[0];
-        openDeclare(p, 'ron', st.hands[p].concat([d.tile]), d.p, d.tile, t, { ippatsu: !!R.ippatsu[p] });
+        openRon(sorted, t);
       } else beginTurn(st.seat[d.p] + 1, t, false);
+    };
+    /** ロンの宣言を優先の順の先頭の人に。残りは取り消しのときに順に移す（U4） */
+    const openRon = (queue, t) => {
+      const d = R.lastDisc, p = queue[0];
+      openDeclare(p, 'ron', st.hands[p].concat([d.tile]), d.p, d.tile, t, { ippatsu: !!R.ippatsu[p] }, queue.slice(1));
     };
 
     // ---- 宣言 ----
-    const openDeclare = (p, kind, hand8, from, tile, t, ctx) => {
-      st.win = { p, kind, from, tile, hand8, riichi: !!st.riichi[p], ctx: { ikinari: !!ctx.ikinari, ippatsu: !!ctx.ippatsu }, others: st.rons.filter((x) => x !== p) };
+    const openDeclare = (p, kind, hand8, from, tile, t, ctx, others) => {
+      st.win = { p, kind, from, tile, hand8, riichi: !!st.riichi[p], ctx: { ikinari: !!ctx.ikinari, ippatsu: !!ctx.ippatsu }, others: others || [], noBack: !!ctx.noBack };
       begin('declare', t, LIMIT.declare);
     };
     const doraCount = (hand8, id) => (id == null ? 0 : hand8.filter((x) => letter(x) !== J.WILD && letter(x) === letter(id)).length);
@@ -870,12 +874,19 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
       if (pen) st.points[w.p] -= pen;
       st.events.push({ k: st.k, t, kind: 'cancel', p: w.p, pen, why, win: w.kind });
       if (w.kind === 'tsumo') resumeTurn(t, true);
-      else beginTurn(st.seat[w.from] + 1, t, false);
+      else afterRon(t);
     };
+    /** もどる（1手番に1回。U4）。ツモなら同じ人の手番へ（次のあがりではもどれない） */
     const backWin = (t) => {
       const w = st.win;
       st.events.push({ k: st.k, t, kind: 'back', p: w.p, win: w.kind });
-      if (w.kind === 'tsumo') resumeTurn(t, false);
+      if (w.kind === 'tsumo') { resumeTurn(t, false); st.backUsed = true; }
+      else afterRon(t);
+    };
+    /** ロンの取り消し・もどる: 同時にロンした次の人がいれば宣言を移す。いなければ捨てた人の次の人の手番（U4） */
+    const afterRon = (t) => {
+      const w = st.win;
+      if (w.others.length) openRon(w.others, t);
       else beginTurn(st.seat[w.from] + 1, t, false);
     };
     const omakase = (t) => {
@@ -952,14 +963,14 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
           if (a.k === 'disc' && validDisc(a.p, a.tile)) discard(a.p, a.tile, a.riichi === true, a.t);
           else if (a.k === 'win' && !st.noWin) {
             const p = a.p;
-            openDeclare(p, 'tsumo', st.hands[p].concat([st.drawn]), null, st.drawn, a.t, { ikinari: R.turnsTaken[p] === 1, ippatsu: R.ippatsu[p] === 'turn' });
+            openDeclare(p, 'tsumo', st.hands[p].concat([st.drawn]), null, st.drawn, a.t, { ikinari: R.turnsTaken[p] === 1, ippatsu: R.ippatsu[p] === 'turn', noBack: !!st.backUsed });
           }
         } else if (st.phase === 'ron') {
           if (a.k === 'ron' && a.p !== R.lastDisc.p && a.t >= st.start && a.t < st.start + LIMIT.ron && !st.rons.includes(a.p)) st.rons.push(a.p);
         } else if (st.phase === 'declare') {
           if (a.p !== st.win.p || a.t < st.start || !inTime) continue;
           if (a.k === 'decl') { const parsed = parseDecl(a.decl, st.win.hand8); if (parsed) evaluate(parsed, a.t, false); }
-          else if (a.k === 'back') backWin(a.t);
+          else if (a.k === 'back' && !st.win.noBack) backWin(a.t);
         } else if (st.phase === 'score') {
           if (a.k === 'next' && a.t >= st.start) startRound(st.k + 1, a.t);
         }
@@ -2096,7 +2107,7 @@ footer { text-align: center; font-size: 11px; color: var(--sub); padding: 16px; 
       cb('hitokoto', 'ひとこと（つなげると文になる）+1'), cb('shimo', '下ネタがある +1'), cb('shimoAll', '全部下ネタ（役満）'),
       words.length >= 2 ? h('div', { class: 'inrow' }, h('span', { class: 'note', style: 'flex:none;align-self:center', text: '〇〇一色 +3' }), theme) : null));
     out.push(h('div', { class: 'row' },
-      h('button', { class: 'sub', style: 'flex:1', onclick: () => act(() => writeAct({ k: 'back' }, st.mark), 'decl') }, 'もどる'),
+      st.win.noBack ? null : h('button', { class: 'sub', style: 'flex:1', onclick: () => act(() => writeAct({ k: 'back' }, st.mark), 'decl') }, 'もどる'),
       h('button', { style: 'flex:2', disabled: !shape, onclick: () => act(() => {
         const claims = {}; for (const k of ['hitokoto', 'shimo', 'shimoAll']) if (c[k]) claims[k] = true;
         if (c.isshoku && String(c.isshoku).trim() && words.length >= 2) claims.isshoku = String(c.isshoku).trim();
